@@ -135,3 +135,18 @@ npm run test
 
 - `@video-conf/signaling`: `src/auth.test.ts` (`verifyToken`), `src/rooms.test.ts` (`RoomRegistry`), `src/turn.test.ts` (`normalizeMeteredIceServers`).
 - `@video-conf/web`: `src/lib/stats.test.ts` (`parseLatencyStats` / `collectLatencyStats`).
+
+## Fresh-Clone Verification (Stage 10)
+
+Cloned `https://github.com/Moazzam9/video-conf-prototype.git` into an empty temporary directory, created `.env` from `.env.example` (generated random `JWT_SECRET`, placeholder TURN values), and followed the [README.md](../README.md) local setup steps until `/health` returned `200`, the Vite client loaded, and 3 headless Chrome tabs joined and rendered live video:
+
+| Step | Time | Result |
+| --- | --- | --- |
+| `git clone --depth 1` | `2.9 s` | PASS |
+| `npm install` (`--prefer-offline`) | `77.0 s` | PASS |
+| Create `.env` from `.env.example` | `< 0.1 s` | PASS |
+| `npm run build -w @video-conf/shared` | `16.4 s` | PASS |
+| `npm run build -w @video-conf/sfu` | `20.2 s` | PASS |
+| Dev servers ready (`/health` 200 + web loaded) | `16.2 s` | PASS |
+| 3 tabs joined & rendered playing video (`["1280x720","320x180","320x180"]`) | `~13.6 s` | PASS |
+| **Total fresh-clone time** | **`146.3 s` (~2m 26s)** | **PASS (`≤ 300 s` target)** |

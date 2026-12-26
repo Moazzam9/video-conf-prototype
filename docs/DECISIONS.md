@@ -150,3 +150,11 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** Zero network overhead, zero extra asset files, eliminates spurious 404 console errors across all browsers.
 - **What would change it:** Adding branded app icons/PWA manifest.
 - **Fallback:** Serve a static `public/favicon.ico`.
+
+## D-019: Local Dev Startup — Explicit Build + Two-Terminal Commands
+
+- **Date:** 2026-12-26
+- **Decision:** Document local startup in `README.md` and `docs/DEMO.md` as: build `@video-conf/shared` and `@video-conf/sfu`, then run `@video-conf/signaling` and `@video-conf/web` in two terminals (instead of relying on root `npm run dev`).
+- **Rationale:** `npm run dev --workspaces --if-present` executes long-running workspace dev scripts sequentially, so `web` would never start while `signaling` stays running. Explicit two-terminal commands avoid adding an extra process-runner dependency (`concurrently`) and succeeded cleanly in the `146.3 s` fresh-clone test.
+- **What would change it:** Wanting a single-command dev experience for contributors.
+- **Fallback:** Add `concurrently` (or a small Node launcher script) to root `dev`.
