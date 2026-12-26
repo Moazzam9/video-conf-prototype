@@ -9,10 +9,18 @@ services:
     runtime: node
     plan: free
     # --include=dev ensures TypeScript and Vite are installed even when NODE_ENV=production.
-    buildCommand: npm ci --include=dev && npm run build
+    # Sequential per-workspace builds with capped Node heap keep memory bounded on Render.
+    buildCommand: >-
+      npm ci --include=dev --no-audit --no-fund &&
+      NODE_OPTIONS="--max-old-space-size=2048" npm run build -w @video-conf/shared &&
+      NODE_OPTIONS="--max-old-space-size=2048" npm run build -w @video-conf/sfu &&
+      NODE_OPTIONS="--max-old-space-size=2048" npm run build -w @video-conf/signaling &&
+      NODE_OPTIONS="--max-old-space-size=2048" npm run build -w @video-conf/web
     startCommand: node signaling/dist/index.js
     healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: '20.19.5'
       - key: NODE_ENV
         value: production
       # Render injects PORT automatically; leave unset.

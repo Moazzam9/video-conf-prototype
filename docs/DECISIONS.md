@@ -166,3 +166,11 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** One URL, same origin (eliminates cross-origin CORS issues in production), single Render free-tier service to manage and monitor, and simpler rollback. Additionally, `web/vite.config.ts` loads the root `.env` only during `vite dev` (`command === 'serve'`) so local dev `VITE_API_URL=http://localhost:3001` is never accidentally baked into production `web/dist` builds.
 - **What would change it:** Wanting CDN edge caching for static assets independently of signaling restarts, or splitting signaling and SFU onto separate hosts.
 - **Fallback:** Option B — deploy `web/dist` as a Render Static Site and set `CORS_ORIGIN` / `WEB_ORIGIN` on the backend plus `VITE_API_URL` on the static site.
+
+## D-021: Pin Node `20.19.5` and Cap Render Build Memory
+
+- **Date:** 2026-12-26
+- **Decision:** Pin Node.js to exact `20.19.5` via `.node-version`, root `package.json` `engines.node`, and `render.yaml` `NODE_VERSION`, and switch Render's `buildCommand` to sequential per-workspace builds with `NODE_OPTIONS="--max-old-space-size=2048"` (plus `--no-audit --no-fund`).
+- **Rationale:** Render's first build selected Node.js `26.15.1` because `engines.node` was open-ended (`>=20.0.0`), causing `mediasoup@3.19.3` (no prebuilt worker binary for Node 26) to fall back to C++ compilation and OOM (>8 GB). Pinning `20.19.5` matches the verified local runtime and keeps the prebuilt worker download path; sequential builds with a 2 GB heap cap keep build memory bounded.
+- **What would change it:** Upgrading runtime/CI and `mediasoup` together to Node 22 LTS + `mediasoup` 3.40+ (per `D-011`).
+- **Fallback:** Build a custom Docker image with a prebuilt `mediasoup-worker` stage on Node 20/22 LTS.
