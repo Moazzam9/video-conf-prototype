@@ -4,6 +4,8 @@ import type {
   ConsumeResponse,
   ProduceResponse,
   ResumeResponse,
+  SetAutoLayersResponse,
+  SetPreferredLayersResponse,
   TransportCreateResponse,
 } from '@video-conf/shared';
 import { emitWithAck, type SignalingSocket } from './socket';
@@ -171,4 +173,32 @@ export async function consumeProducer(
   }
 
   return consumer;
+}
+
+export async function setConsumerPreferredLayers(
+  socket: SignalingSocket,
+  consumerId: string,
+  spatialLayer: number,
+  temporalLayer?: number,
+): Promise<void> {
+  const ack = await emitWithAck<SetPreferredLayersResponse>(socket, 'set-preferred-layers', {
+    consumerId,
+    spatialLayer,
+    ...(temporalLayer !== undefined ? { temporalLayer } : {}),
+  });
+  if ('error' in ack) {
+    throw new Error(ack.message || ack.error);
+  }
+}
+
+export async function setAutoLayersMode(
+  socket: SignalingSocket,
+  consumerId?: string,
+): Promise<void> {
+  const ack = await emitWithAck<SetAutoLayersResponse>(socket, 'set-auto-layers', {
+    ...(consumerId ? { consumerId } : {}),
+  });
+  if ('error' in ack) {
+    throw new Error(ack.message || ack.error);
+  }
 }

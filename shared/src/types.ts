@@ -123,6 +123,11 @@ export interface SetPreferredLayersRequest {
 }
 export type SetPreferredLayersResponse = AckResult;
 
+export interface SetAutoLayersRequest {
+  consumerId?: string;
+}
+export type SetAutoLayersResponse = AckResult;
+
 export interface PeerJoinedEvent {
   user: User;
 }
@@ -151,7 +156,10 @@ export interface AdaptationEvent {
   consumerId: string;
   producerId: string;
   spatialLayer: SimulcastLayer;
-  reason?: string;
+  fromLayer: number;
+  toLayer: number;
+  bweBps?: number;
+  reason: string;
 }
 
 export interface SignalingErrorEvent {
@@ -176,6 +184,10 @@ export interface ClientToServerEvents {
   'set-preferred-layers': (
     req: SetPreferredLayersRequest,
     ack: (res: SetPreferredLayersResponse) => void,
+  ) => void;
+  'set-auto-layers': (
+    req: SetAutoLayersRequest,
+    ack: (res: SetAutoLayersResponse) => void,
   ) => void;
 }
 

@@ -1,3 +1,4 @@
+import { AdaptationBadge } from './components/AdaptationBadge';
 import { JoinForm } from './components/JoinForm';
 import { StatsPanel } from './components/StatsPanel';
 import { VideoGrid } from './components/VideoGrid';
@@ -40,6 +41,7 @@ export function App() {
 
         {room.status === 'in-call' && room.localUser && (
           <>
+            <AdaptationBadge notice={room.latestAdaptation} />
             <VideoGrid
               localDisplayName={room.localUser.displayName}
               localVideoTrack={room.localVideoTrack}
@@ -48,7 +50,11 @@ export function App() {
               isReceiveOnly={room.isReceiveOnly}
               remoteTiles={room.remoteTiles}
             />
-            <StatsPanel />
+            <StatsPanel
+              remoteTiles={room.remoteTiles}
+              peerStats={room.peerStats}
+              isLowBandwidthSimulated={room.isLowBandwidthSimulated}
+            />
           </>
         )}
       </main>
@@ -70,6 +76,14 @@ export function App() {
             disabled={room.isReceiveOnly}
           >
             {room.isCameraOff ? 'Camera on' : 'Camera off'}
+          </button>
+          <button
+            type="button"
+            data-testid="toggle-low-bw"
+            className={`btn ${room.isLowBandwidthSimulated ? 'btn-sim-active' : 'btn-secondary'}`}
+            onClick={() => void room.toggleLowBandwidth()}
+          >
+            {room.isLowBandwidthSimulated ? 'Restore auto quality' : 'Simulate low bandwidth'}
           </button>
           <button type="button" className="btn btn-danger" onClick={() => void room.leaveRoom()}>
             Leave

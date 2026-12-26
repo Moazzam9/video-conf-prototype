@@ -102,3 +102,19 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** Simpler local development, single service deployment (e.g., one Render/VM instance), fewer moving parts, and zero IPC/HTTP serialization overhead between signaling and media control calls. Keeping the `SfuBridge` interface intact preserves clean separation and reversibility.
 - **What would change it:** Needing independent horizontal scaling of SFU media nodes vs. signaling servers, multi-worker CPU pinning per core, or deploying signaling behind serverless/edge hosts that cannot expose UDP media ports.
 - **Fallback:** Split `@video-conf/sfu` into a standalone process/service behind a lightweight HTTP/gRPC/IPC implementation of the same `SfuBridge` interface.
+
+## D-013: Manual Bandwidth Override & Auto-Resume Signaling (`set-auto-layers`)
+
+- **Date:** 2026-12-26
+- **Decision:** Calling `set-preferred-layers` on a video consumer disables automatic BWE-driven adaptation for that consumer and applies the requested spatial layer immediately. A dedicated `set-auto-layers` Socket.IO event (`{ consumerId? }`) re-enables automatic BWE-driven selection (for a single consumer or all video consumers owned by that peer) and resets hysteresis counters.
+- **Rationale:** Explicit separation between manual override and auto mode avoids ambiguous boolean flags on `set-preferred-layers`, stays backward-compatible with Stage 3 signaling callers, and lets the UI toggle deterministically between demo low-bandwidth mode and automatic BWE adaptation.
+- **What would change it:** Adding per-tile manual layer selectors (where the UI may prefer a unified `set-layer-policy` event carrying `{ consumerId, mode: 'auto' | 'manual', spatialLayer? }`).
+- **Fallback:** Add an optional `auto?: boolean` flag on `set-preferred-layers` and remove `set-auto-layers`.
+
+## D-014: Server-Side BWE Source & Hysteresis Policy
+
+- **Date:** 2026-12-26
+- **Decision:** Run a per-peer `2000ms` sampling loop in `AdaptationController` (`@video-conf/sfu`) that checks `consumer.getStats()` for `availableIncomingBitrate` / `availableOutgoingBitrate` first, then falls back to `transport.getStats()` (`availableOutgoingBitrate` on the receiving `WebRtcTransport`, which is where `mediasoup@3.19.3` exposes `transport-cc` downlink BWE). Thresholds: `< 600 kbps → layer 0 (180p)`, `< 2.0 Mbps → layer 1 (360p)`, `>= 2.0 Mbps → layer 2 (720p)`. Hysteresis: downgrade immediately; upgrade only after **2 consecutive 2-second ticks** above the next layer's threshold.
+- **Rationale:** Immediate downward switching protects video smoothness during congestion spikes, while requiring 2 consecutive high-BWE samples prevents layer thrashing on jittery links. Skipping paused consumers and consumers with no reported BWE prevents spurious downgrades during static scenes or startup.
+- **What would change it:** Observing slow ramp-up or false downgrades on real WAN/cellular links, or needing active-speaker–weighted target caps.
+- **Fallback:** Switch to event-driven `transport.on('trace', ...)` `bwe` events instead of polling `getStats()`.

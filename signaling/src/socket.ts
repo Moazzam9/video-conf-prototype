@@ -56,6 +56,12 @@ export function attachSocketServer(
     },
   });
 
+  if (sfu.setAdaptationListener) {
+    sfu.setAdaptationListener(({ socketId, payload }) => {
+      io.to(socketId).emit(SOCKET_EVENTS.ADAPTATION, payload);
+    });
+  }
+
   // Handshake JWT verification with distinct connect_error messages.
   io.use((socket, next) => {
     const rawToken =
@@ -268,6 +274,15 @@ export function attachSocketServer(
         return safeAck(ack, { error: 'unauthorized', message: 'Join a room first' });
       }
       const res = await sfu.setPreferredLayers(ctx, req);
+      return safeAck(ack, res);
+    });
+
+    socket.on(SOCKET_EVENTS.SET_AUTO_LAYERS, async (req, ack) => {
+      const ctx = getPeerContext();
+      if (!ctx) {
+        return safeAck(ack, { error: 'unauthorized', message: 'Join a room first' });
+      }
+      const res = await sfu.setAutoLayers(ctx, req ?? {});
       return safeAck(ack, res);
     });
 

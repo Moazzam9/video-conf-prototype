@@ -8,11 +8,23 @@ import type {
   ProduceResponse,
   ResumeRequest,
   ResumeResponse,
+  SetAutoLayersRequest,
+  SetAutoLayersResponse,
   SetPreferredLayersRequest,
   SetPreferredLayersResponse,
   TransportCreateRequest,
   TransportCreateResponse,
 } from '@video-conf/shared';
+import {
+  AdaptationController,
+  UPGRADE_CONFIRM_TICKS,
+  computeDesiredLayer,
+  layerIndexToLabel,
+  sampleConsumerBwe,
+  type AdaptationCallbackEvent,
+  type BweSample,
+  type BweSource,
+} from './adaptation.js';
 import {
   MEDIA_CODECS,
   SIMULCAST_ENCODINGS,
@@ -61,6 +73,11 @@ export {
   setPreferredLayers,
   getConsumerStats,
   SfuRoomStore,
+  AdaptationController,
+  UPGRADE_CONFIRM_TICKS,
+  computeDesiredLayer,
+  layerIndexToLabel,
+  sampleConsumerBwe,
 };
 export type {
   MediasoupConfig,
@@ -69,6 +86,9 @@ export type {
   ProducerSummary,
   CreatedTransportParams,
   CreatedConsumerParams,
+  AdaptationCallbackEvent,
+  BweSample,
+  BweSource,
 };
 
 export interface SfuPeerContext {
@@ -93,6 +113,8 @@ export interface SfuBridge {
     ctx: SfuPeerContext,
     req: SetPreferredLayersRequest,
   ): Promise<SetPreferredLayersResponse>;
+  setAutoLayers(ctx: SfuPeerContext, req: SetAutoLayersRequest): Promise<SetAutoLayersResponse>;
+  setAdaptationListener?(listener: (event: AdaptationCallbackEvent) => void): void;
   closePeer(ctx: SfuPeerContext): Promise<string[]>;
   getRouterRtpCapabilities?(roomId: string): Promise<types.RtpCapabilities>;
   listProducers?(roomId: string, excludeSocketId?: string): ProducerSummary[];
@@ -117,10 +139,16 @@ export interface CreateMediasoupSfuOptions {
   config?: Partial<MediasoupConfig>;
   logger?: SfuLogger;
   onWorkerDied?: (error: Error, correlationId: string) => void;
+  onAdaptation?: (event: AdaptationCallbackEvent) => void;
+  adaptationIntervalMs?: number;
 }
 
 export function createMediasoupSfu(options: CreateMediasoupSfuOptions = {}): MediasoupSfu {
   const store = new SfuRoomStore();
+  const adaptation = new AdaptationController(options.logger, options.adaptationIntervalMs);
+  if (options.onAdaptation) {
+    adaptation.setListener(options.onAdaptation);
+  }
   let resolvedConfig: MediasoupConfig | null = null;
   let initialized = false;
 
@@ -142,9 +170,14 @@ export function createMediasoupSfu(options: CreateMediasoupSfuOptions = {}): Med
 
     async close() {
       initialized = false;
+      adaptation.clearAll();
       store.clearAll(options.logger);
       clearAllRouters(options.logger);
       await closeWorker(options.logger);
+    },
+
+    setAdaptationListener(listener) {
+      adaptation.setListener(listener);
     },
 
     getWorkerPid() {
@@ -283,10 +316,19 @@ export function createMediasoupSfu(options: CreateMediasoupSfuOptions = {}): Med
           options.logger,
         );
         peer.consumers.set(consumer.id, consumer);
+        adaptation.registerConsumer({
+          roomId: ctx.roomId,
+          socketId: ctx.socketId,
+          userId: ctx.userId,
+          consumer,
+          transport,
+        });
         consumer.on('transportclose', () => {
+          adaptation.unregisterConsumer(ctx.socketId, consumer.id);
           peer.consumers.delete(consumer.id);
         });
         consumer.on('producerclose', () => {
+          adaptation.unregisterConsumer(ctx.socketId, consumer.id);
           peer.consumers.delete(consumer.id);
         });
         return {
@@ -340,7 +382,16 @@ export function createMediasoupSfu(options: CreateMediasoupSfuOptions = {}): Med
         return { error: 'invalid-request', message: 'Consumer not found' };
       }
       try {
-        await setPreferredLayers(consumer, req.spatialLayer, req.temporalLayer, options.logger);
+        if (consumer.kind === 'video') {
+          await adaptation.setManualLayer(
+            ctx.socketId,
+            consumer.id,
+            req.spatialLayer,
+            req.temporalLayer,
+          );
+        } else {
+          await setPreferredLayers(consumer, req.spatialLayer, req.temporalLayer, options.logger);
+        }
         return { ok: true as const };
       } catch (err) {
         options.logger?.error(
@@ -351,7 +402,14 @@ export function createMediasoupSfu(options: CreateMediasoupSfuOptions = {}): Med
       }
     },
 
+    async setAutoLayers(ctx, req) {
+      if (!isReady()) return { error: 'sfu-not-ready' };
+      adaptation.setAutoMode(ctx.socketId, req?.consumerId);
+      return { ok: true as const };
+    },
+
     async closePeer(ctx) {
+      adaptation.removePeer(ctx.socketId);
       return store.removePeer(ctx.roomId, ctx.socketId, options.logger);
     },
   };
@@ -380,6 +438,9 @@ export function createSfuStub(): SfuBridge {
       return NOT_READY;
     },
     async setPreferredLayers() {
+      return NOT_READY;
+    },
+    async setAutoLayers() {
       return NOT_READY;
     },
     async closePeer() {

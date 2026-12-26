@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Device, types as mediasoupTypes } from 'mediasoup-client';
-import type { AuthTokenResponse, JoinResponse, NewProducerEvent, User } from '@video-conf/shared';
+import {
+  BWE_SAMPLE_INTERVAL_MS,
+  type AdaptationEvent,
+  type AuthTokenResponse,
+  type JoinResponse,
+  type NewProducerEvent,
+  type User,
+} from '@video-conf/shared';
+import type { AdaptationNotice } from '../components/AdaptationBadge';
+import type { LayerLabel, PeerStats } from '../components/StatsPanel';
 import { requestLocalMedia, stopStream } from '../lib/media';
 import { API_URL, createSignalingSocket, emitWithAck, type SignalingSocket } from '../lib/socket';
 import {
@@ -9,6 +18,8 @@ import {
   createRecvTransport,
   createSendTransport,
   produceTrack,
+  setAutoLayersMode,
+  setConsumerPreferredLayers,
 } from '../lib/webrtc';
 
 export type RoomStatus = 'idle' | 'joining' | 'in-call' | 'error';
@@ -30,14 +41,44 @@ export interface RoomState {
   isMuted: boolean;
   isCameraOff: boolean;
   isReceiveOnly: boolean;
+  isLowBandwidthSimulated: boolean;
   permissionNotice: string | null;
   error: string | null;
   remoteTiles: RemoteTile[];
+  peerStats: Record<string, PeerStats>;
+  latestAdaptation: AdaptationNotice | null;
   joinRoom: (input: { displayName: string; roomId: string }) => Promise<void>;
   leaveRoom: () => Promise<void>;
   toggleMute: () => void;
   toggleCamera: () => void;
+  toggleLowBandwidth: () => Promise<void>;
   clearError: () => void;
+}
+
+interface PreviousSample {
+  bytesReceived: number;
+  packetsReceived: number;
+  packetsLost: number;
+  timestampMs: number;
+}
+
+function layerIndexToUiLabel(layer: number): LayerLabel {
+  if (layer <= 0) return 'low';
+  if (layer === 1) return 'medium';
+  return 'high';
+}
+
+function layerIndexToResLabel(layer: number): string {
+  if (layer <= 0) return '180p';
+  if (layer === 1) return '360p';
+  return '720p';
+}
+
+function layerFromHeight(height: number): { layer: LayerLabel; resolutionLabel: string } {
+  if (height <= 0) return { layer: 'unknown', resolutionLabel: '—' };
+  if (height <= 240) return { layer: 'low', resolutionLabel: '180p' };
+  if (height <= 480) return { layer: 'medium', resolutionLabel: '360p' };
+  return { layer: 'high', resolutionLabel: '720p' };
 }
 
 function waitForSocketConnect(socket: SignalingSocket): Promise<void> {
@@ -68,9 +109,12 @@ export function useRoom(): RoomState {
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [isReceiveOnly, setIsReceiveOnly] = useState(false);
+  const [isLowBandwidthSimulated, setIsLowBandwidthSimulated] = useState(false);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [remoteTiles, setRemoteTiles] = useState<RemoteTile[]>([]);
+  const [peerStats, setPeerStats] = useState<Record<string, PeerStats>>({});
+  const [latestAdaptation, setLatestAdaptation] = useState<AdaptationNotice | null>(null);
 
   const socketRef = useRef<SignalingSocket | null>(null);
   const deviceRef = useRef<Device | null>(null);
@@ -84,53 +128,75 @@ export function useRoom(): RoomState {
     new Map(),
   );
   const peerNamesRef = useRef<Map<string, string>>(new Map());
+  const prevSamplesRef = useRef<Map<string, PreviousSample>>(new Map());
+  const consumerLayerRef = useRef<Map<string, number>>(new Map());
+  const consumerBweRef = useRef<Map<string, number>>(new Map());
+  const adaptationTimerRef = useRef<number | null>(null);
+  const adaptationSeqRef = useRef(0);
   const sessionIdRef = useRef(0);
 
-  const cleanupResources = useCallback((emitLeave: boolean) => {
-    const socket = socketRef.current;
-    socketRef.current = null;
-
-    if (socket) {
-      socket.removeAllListeners();
-      if (emitLeave && socket.connected) {
-        socket.emit('leave', {}, () => {
-          socket.disconnect();
-        });
-      } else {
-        socket.disconnect();
-      }
+  const clearAdaptationNoticeTimer = useCallback(() => {
+    if (adaptationTimerRef.current !== null) {
+      window.clearTimeout(adaptationTimerRef.current);
+      adaptationTimerRef.current = null;
     }
-
-    for (const entry of consumersRef.current.values()) {
-      entry.consumer.close();
-    }
-    consumersRef.current.clear();
-
-    for (const producer of producersRef.current.values()) {
-      producer.close();
-    }
-    producersRef.current.clear();
-
-    sendTransportRef.current?.close();
-    sendTransportRef.current = null;
-
-    recvTransportRef.current?.close();
-    recvTransportRef.current = null;
-
-    deviceRef.current = null;
-
-    stopStream(localStreamRef.current);
-    localStreamRef.current = null;
-    localVideoTrackRef.current = null;
-    localAudioTrackRef.current = null;
-    peerNamesRef.current.clear();
-
-    setLocalVideoTrack(null);
-    setRemoteTiles([]);
-    setIsMuted(false);
-    setIsCameraOff(false);
-    setIsReceiveOnly(false);
   }, []);
+
+  const cleanupResources = useCallback(
+    (emitLeave: boolean) => {
+      clearAdaptationNoticeTimer();
+      const socket = socketRef.current;
+      socketRef.current = null;
+
+      if (socket) {
+        socket.removeAllListeners();
+        if (emitLeave && socket.connected) {
+          socket.emit('leave', {}, () => {
+            socket.disconnect();
+          });
+        } else {
+          socket.disconnect();
+        }
+      }
+
+      for (const entry of consumersRef.current.values()) {
+        entry.consumer.close();
+      }
+      consumersRef.current.clear();
+
+      for (const producer of producersRef.current.values()) {
+        producer.close();
+      }
+      producersRef.current.clear();
+
+      sendTransportRef.current?.close();
+      sendTransportRef.current = null;
+
+      recvTransportRef.current?.close();
+      recvTransportRef.current = null;
+
+      deviceRef.current = null;
+
+      stopStream(localStreamRef.current);
+      localStreamRef.current = null;
+      localVideoTrackRef.current = null;
+      localAudioTrackRef.current = null;
+      peerNamesRef.current.clear();
+      prevSamplesRef.current.clear();
+      consumerLayerRef.current.clear();
+      consumerBweRef.current.clear();
+
+      setLocalVideoTrack(null);
+      setRemoteTiles([]);
+      setPeerStats({});
+      setLatestAdaptation(null);
+      setIsMuted(false);
+      setIsCameraOff(false);
+      setIsReceiveOnly(false);
+      setIsLowBandwidthSimulated(false);
+    },
+    [clearAdaptationNoticeTimer],
+  );
 
   const ensureRemoteTile = useCallback((userId: string, displayName?: string) => {
     const resolvedName = displayName || peerNamesRef.current.get(userId) || 'Participant';
@@ -161,6 +227,30 @@ export function useRoom(): RoomState {
     });
   }, []);
 
+  const handleAdaptationEvent = useCallback(
+    (evt: AdaptationEvent) => {
+      const fromLabel = layerIndexToResLabel(evt.fromLayer);
+      const toLabel = layerIndexToResLabel(evt.toLayer);
+      consumerLayerRef.current.set(evt.consumerId, evt.toLayer);
+      if (typeof evt.bweBps === 'number' && Number.isFinite(evt.bweBps)) {
+        consumerBweRef.current.set(evt.consumerId, evt.bweBps);
+      }
+
+      console.info(
+        `[client][adaptation] layer changed ${fromLabel} → ${toLabel} reason=${evt.reason}`,
+      );
+
+      clearAdaptationNoticeTimer();
+      const seq = ++adaptationSeqRef.current;
+      setLatestAdaptation({ id: seq, fromLabel, toLabel, reason: evt.reason });
+      adaptationTimerRef.current = window.setTimeout(() => {
+        setLatestAdaptation((curr) => (curr?.id === seq ? null : curr));
+        adaptationTimerRef.current = null;
+      }, 3000);
+    },
+    [clearAdaptationNoticeTimer],
+  );
+
   const consumeRemote = useCallback(
     async (evt: NewProducerEvent, sessionId: number) => {
       if (sessionId !== sessionIdRef.current) return;
@@ -169,7 +259,6 @@ export function useRoom(): RoomState {
       const socket = socketRef.current;
       if (!device || !recvTransport || !socket) return;
 
-      // Skip duplicates for the same producerId.
       for (const entry of consumersRef.current.values()) {
         if (entry.consumer.producerId === evt.producerId) return;
       }
@@ -234,6 +323,9 @@ export function useRoom(): RoomState {
       if (entry.consumer.producerId === producerId) {
         entry.consumer.close();
         consumersRef.current.delete(consumerId);
+        prevSamplesRef.current.delete(consumerId);
+        consumerLayerRef.current.delete(consumerId);
+        consumerBweRef.current.delete(consumerId);
       }
     }
 
@@ -255,11 +347,161 @@ export function useRoom(): RoomState {
       if (entry.userId === userId) {
         entry.consumer.close();
         consumersRef.current.delete(consumerId);
+        prevSamplesRef.current.delete(consumerId);
+        consumerLayerRef.current.delete(consumerId);
+        consumerBweRef.current.delete(consumerId);
       }
     }
     peerNamesRef.current.delete(userId);
     setRemoteTiles((prev) => prev.filter((t) => t.userId !== userId));
+    setPeerStats((prev) => {
+      const next = { ...prev };
+      delete next[userId];
+      return next;
+    });
   }, []);
+
+  // Poll WebRTC stats every 2 seconds for all active remote video consumers.
+  useEffect(() => {
+    if (status !== 'in-call') return;
+
+    let cancelled = false;
+
+    const pollStats = async () => {
+      const recvTransport = recvTransportRef.current;
+      let rttMs: number | null = null;
+      let transportBweBps: number | null = null;
+
+      if (recvTransport && !recvTransport.closed) {
+        try {
+          const transportReport = await recvTransport.getStats();
+          transportReport.forEach((raw) => {
+            const stat = raw as Record<string, unknown>;
+            if (stat.type === 'candidate-pair') {
+              const nominated = stat.nominated === true;
+              const selected = stat.selected === true;
+              const state = stat.state;
+              if (nominated || selected || state === 'succeeded') {
+                if (typeof stat.currentRoundTripTime === 'number') {
+                  rttMs = stat.currentRoundTripTime * 1000;
+                }
+                if (
+                  typeof stat.availableIncomingBitrate === 'number' &&
+                  stat.availableIncomingBitrate > 0
+                ) {
+                  transportBweBps = stat.availableIncomingBitrate;
+                }
+              }
+            }
+          });
+        } catch {
+          // Transport may have closed mid-poll.
+        }
+      }
+
+      const nextStats: Record<string, PeerStats> = {};
+
+      for (const [consumerId, entry] of consumersRef.current.entries()) {
+        if (entry.consumer.closed || entry.consumer.kind !== 'video') continue;
+
+        try {
+          const report = await entry.consumer.getStats();
+          let bytesReceived = 0;
+          let packetsReceived = 0;
+          let packetsLost = 0;
+          let frameWidth = 0;
+          let frameHeight = 0;
+          let timestampMs = Date.now();
+          let foundInbound = false;
+
+          report.forEach((raw) => {
+            const stat = raw as Record<string, unknown>;
+            if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+              foundInbound = true;
+              if (typeof stat.bytesReceived === 'number') bytesReceived = stat.bytesReceived;
+              if (typeof stat.packetsReceived === 'number') packetsReceived = stat.packetsReceived;
+              if (typeof stat.packetsLost === 'number') packetsLost = Math.max(0, stat.packetsLost);
+              if (typeof stat.frameWidth === 'number') frameWidth = stat.frameWidth;
+              if (typeof stat.frameHeight === 'number') frameHeight = stat.frameHeight;
+              if (typeof stat.timestamp === 'number') timestampMs = stat.timestamp;
+            }
+          });
+
+          if (!foundInbound) continue;
+
+          const prev = prevSamplesRef.current.get(consumerId);
+          let bitrateKbps: number | null = null;
+          let packetLossPct: number | null = null;
+
+          if (prev && timestampMs > prev.timestampMs) {
+            const dtSec = (timestampMs - prev.timestampMs) / 1000;
+            const dBytes = Math.max(0, bytesReceived - prev.bytesReceived);
+            bitrateKbps = Math.round((dBytes * 8) / dtSec / 1000);
+
+            const dRecv = Math.max(0, packetsReceived - prev.packetsReceived);
+            const dLost = Math.max(0, packetsLost - prev.packetsLost);
+            const dTotal = dRecv + dLost;
+            packetLossPct = dTotal > 0 ? (dLost / dTotal) * 100 : 0;
+          } else {
+            const total = packetsReceived + packetsLost;
+            packetLossPct = total > 0 ? (packetsLost / total) * 100 : 0;
+          }
+
+          prevSamplesRef.current.set(consumerId, {
+            bytesReceived,
+            packetsReceived,
+            packetsLost,
+            timestampMs,
+          });
+
+          const trackSettings = entry.consumer.track.getSettings();
+          const width = frameWidth || trackSettings.width || 0;
+          const height = frameHeight || trackSettings.height || 0;
+          const resolution = width > 0 && height > 0 ? `${width}x${height}` : '—';
+
+          const serverLayer = consumerLayerRef.current.get(consumerId);
+          const inferred = layerFromHeight(height);
+          const layer: LayerLabel =
+            serverLayer !== undefined ? layerIndexToUiLabel(serverLayer) : inferred.layer;
+          const resolutionLabel =
+            serverLayer !== undefined ? layerIndexToResLabel(serverLayer) : inferred.resolutionLabel;
+
+          const serverBwe = consumerBweRef.current.get(consumerId);
+          const bweBps = serverBwe ?? transportBweBps;
+          const bweKbps = bweBps !== null ? Math.round(bweBps / 1000) : null;
+
+          nextStats[entry.userId] = {
+            userId: entry.userId,
+            displayName: peerNamesRef.current.get(entry.userId) || 'Participant',
+            layer,
+            resolutionLabel,
+            resolution,
+            bitrateKbps,
+            bweKbps,
+            packetLossPct,
+            rttMs,
+            hasSample: true,
+          };
+        } catch {
+          // Ignore transient closed consumer errors.
+        }
+      }
+
+      if (!cancelled) {
+        setPeerStats(nextStats);
+      }
+    };
+
+    void pollStats();
+    const timer = window.setInterval(() => {
+      void pollStats();
+    }, BWE_SAMPLE_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [status]);
 
   const joinRoom = useCallback(
     async ({ displayName, roomId }: { displayName: string; roomId: string }) => {
@@ -307,6 +549,10 @@ export function useRoom(): RoomState {
 
         socket.on('producer-closed', ({ producerId }) => {
           removeRemoteProducer(producerId);
+        });
+
+        socket.on('adaptation', (evt) => {
+          handleAdaptationEvent(evt);
         });
 
         await waitForSocketConnect(socket);
@@ -394,7 +640,14 @@ export function useRoom(): RoomState {
         setStatus('error');
       }
     },
-    [cleanupResources, consumeRemote, ensureRemoteTile, removeRemotePeer, removeRemoteProducer],
+    [
+      cleanupResources,
+      consumeRemote,
+      ensureRemoteTile,
+      handleAdaptationEvent,
+      removeRemotePeer,
+      removeRemoteProducer,
+    ],
   );
 
   const leaveRoom = useCallback(async () => {
@@ -422,6 +675,30 @@ export function useRoom(): RoomState {
     setIsCameraOff(nextOff);
   }, []);
 
+  const toggleLowBandwidth = useCallback(async () => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) return;
+
+    const nextSimulated = !isLowBandwidthSimulated;
+    try {
+      if (nextSimulated) {
+        const videoConsumers = Array.from(consumersRef.current.values()).filter(
+          (entry) => entry.consumer.kind === 'video' && !entry.consumer.closed,
+        );
+        await Promise.all(
+          videoConsumers.map((entry) => setConsumerPreferredLayers(socket, entry.consumer.id, 0)),
+        );
+        setIsLowBandwidthSimulated(true);
+      } else {
+        await setAutoLayersMode(socket);
+        setIsLowBandwidthSimulated(false);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to toggle bandwidth simulation';
+      setError(msg);
+    }
+  }, [isLowBandwidthSimulated]);
+
   const clearError = useCallback(() => {
     setError(null);
     if (status === 'error') {
@@ -443,13 +720,17 @@ export function useRoom(): RoomState {
     isMuted,
     isCameraOff,
     isReceiveOnly,
+    isLowBandwidthSimulated,
     permissionNotice,
     error,
     remoteTiles,
+    peerStats,
+    latestAdaptation,
     joinRoom,
     leaveRoom,
     toggleMute,
     toggleCamera,
+    toggleLowBandwidth,
     clearError,
   };
 }
