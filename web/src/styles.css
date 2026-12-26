@@ -387,3 +387,9 @@ body,
 .stats-table tbody tr:last-child td {
   border-bottom: none;
 }
+
+.stats-caption {
+  margin: 0.6rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}

@@ -12,6 +12,7 @@ import type { AdaptationNotice } from '../components/AdaptationBadge';
 import type { LayerLabel, PeerStats } from '../components/StatsPanel';
 import { requestLocalMedia, stopStream } from '../lib/media';
 import { API_URL, createSignalingSocket, emitWithAck, type SignalingSocket } from '../lib/socket';
+import { collectLatencyStats } from '../lib/stats';
 import {
   consumeProducer,
   createDevice,
@@ -405,7 +406,10 @@ export function useRoom(): RoomState {
         if (entry.consumer.closed || entry.consumer.kind !== 'video') continue;
 
         try {
-          const report = await entry.consumer.getStats();
+          const [report, latency] = await Promise.all([
+            entry.consumer.getStats(),
+            collectLatencyStats(entry.consumer, recvTransport),
+          ]);
           let bytesReceived = 0;
           let packetsReceived = 0;
           let packetsLost = 0;
@@ -467,7 +471,7 @@ export function useRoom(): RoomState {
             serverLayer !== undefined ? layerIndexToResLabel(serverLayer) : inferred.resolutionLabel;
 
           const serverBwe = consumerBweRef.current.get(consumerId);
-          const bweBps = serverBwe ?? transportBweBps;
+          const bweBps = serverBwe ?? latency.availableIncomingBitrate ?? transportBweBps;
           const bweKbps = bweBps !== null ? Math.round(bweBps / 1000) : null;
 
           nextStats[entry.userId] = {
@@ -479,7 +483,10 @@ export function useRoom(): RoomState {
             bitrateKbps,
             bweKbps,
             packetLossPct,
-            rttMs,
+            rttMs: latency.rttMs ?? rttMs,
+            jitterBufferDelayMs: latency.jitterBufferDelayMs,
+            framesPerSecond: latency.framesPerSecond,
+            framesDropped: latency.framesDropped,
             hasSample: true,
           };
         } catch {
