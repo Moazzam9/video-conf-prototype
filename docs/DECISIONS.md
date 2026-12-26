@@ -134,3 +134,19 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** Enables deterministic TTL expiry verification in automated and manual tests without modifying code or `.env` defaults.
 - **What would change it:** Moving to per-user HMAC TURN credentials where TTL is embedded directly in the username timestamp (`<expiry>:<userId>`).
 - **Fallback:** Pass explicit `turnTtlSeconds` config overrides only in unit/smoke tests.
+
+## D-017: Stage 8 Hardening Fix — Signaling Disconnect/Reconnect Banner
+
+- **Date:** 2026-12-26
+- **Decision:** Fixed: silent Socket.IO disconnect/reconnect left the client with no UI feedback and stale room state after a signaling server restart → added `disconnect` and `socket.io.on('reconnect')` handlers in `useRoom.ts` plus a visible status banner in `App.tsx` showing `"Connection to signaling server lost. Reconnecting…"` and prompting Leave + rejoin once reconnected (root cause: `useRoom.ts` configured `reconnection: true` but never subscribed to Socket.IO lifecycle events or alerted the user that in-memory server rooms/transports reset on restart).
+- **Rationale:** Honest, reversible recovery UX without adding complex automatic media transport recreation against restarted in-memory server state.
+- **What would change it:** Persisting room state or adding automatic full room-rejoin + transport recreation.
+- **Fallback:** Require page refresh on signaling loss.
+
+## D-018: Stage 8 Hardening Fix — Missing Favicon 404 Console Error
+
+- **Date:** 2026-12-26
+- **Decision:** Fixed: Playwright E2E reported a `404 (Not Found)` browser console error → added an inline SVG data-URI favicon to `web/index.html` (root cause: `index.html` had no favicon link, so browsers requested `/favicon.ico` which Vite answered with `404`).
+- **Rationale:** Zero network overhead, zero extra asset files, eliminates spurious 404 console errors across all browsers.
+- **What would change it:** Adding branded app icons/PWA manifest.
+- **Fallback:** Serve a static `public/favicon.ico`.

@@ -29,6 +29,16 @@ export function App() {
         </div>
       )}
 
+      {room.reconnectNotice && room.status === 'in-call' && (
+        <div
+          className={`banner ${room.isReconnecting ? 'banner-warn' : 'banner-error'}`}
+          role="status"
+          data-testid="reconnect-banner"
+        >
+          <span>{room.reconnectNotice}</span>
+        </div>
+      )}
+
       {room.permissionNotice && room.status === 'in-call' && (
         <div className="banner banner-warn" role="status">
           <span>{room.permissionNotice}</span>

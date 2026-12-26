@@ -44,6 +44,8 @@ export interface RoomState {
   isCameraOff: boolean;
   isReceiveOnly: boolean;
   isLowBandwidthSimulated: boolean;
+  isReconnecting: boolean;
+  reconnectNotice: string | null;
   iceTransportPolicy: RTCIceTransportPolicy;
   permissionNotice: string | null;
   error: string | null;
@@ -117,6 +119,8 @@ export function useRoom(): RoomState {
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [isReceiveOnly, setIsReceiveOnly] = useState(false);
   const [isLowBandwidthSimulated, setIsLowBandwidthSimulated] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
   const [iceTransportPolicy, setIceTransportPolicy] = useState<RTCIceTransportPolicy>('all');
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -202,6 +206,8 @@ export function useRoom(): RoomState {
       setIsCameraOff(false);
       setIsReceiveOnly(false);
       setIsLowBandwidthSimulated(false);
+      setIsReconnecting(false);
+      setReconnectNotice(null);
     },
     [clearAdaptationNoticeTimer],
   );
@@ -602,6 +608,23 @@ export function useRoom(): RoomState {
           handleAdaptationEvent(evt);
         });
 
+        socket.on('disconnect', (reason) => {
+          if (sessionId !== sessionIdRef.current) return;
+          if (reason === 'io client disconnect') return;
+          setIsReconnecting(true);
+          setReconnectNotice(
+            'Connection to signaling server lost. Reconnecting…',
+          );
+        });
+
+        socket.io.on('reconnect', () => {
+          if (sessionId !== sessionIdRef.current) return;
+          setIsReconnecting(false);
+          setReconnectNotice(
+            'Signaling reconnected, but server room state may have reset. Please click Leave and rejoin to re-establish media.',
+          );
+        });
+
         await waitForSocketConnect(socket);
         if (sessionId !== sessionIdRef.current) {
           socket.disconnect();
@@ -769,6 +792,8 @@ export function useRoom(): RoomState {
     isCameraOff,
     isReceiveOnly,
     isLowBandwidthSimulated,
+    isReconnecting,
+    reconnectNotice,
     iceTransportPolicy,
     permissionNotice,
     error,
