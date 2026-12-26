@@ -14,8 +14,8 @@
   },
   "scripts": {
     "dev": "npm run dev --workspaces --if-present",
-    "build": "npm run build --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build -w @video-conf/shared && npm run build -w @video-conf/sfu && npm run build -w @video-conf/signaling && npm run build -w @video-conf/web",
+    "typecheck": "npm run build -w @video-conf/shared && npm run build -w @video-conf/sfu && npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "npm run test --workspaces --if-present",
     "format": "prettier --write ."
