@@ -49,8 +49,8 @@ export interface ErrorAck {
   message?: string;
 }
 
-export type OkAck<T = Record<string, never>> = { ok: true } & T;
-export type AckResult<T = Record<string, never>> = OkAck<T> | ErrorAck;
+export type OkAck<T extends object = object> = { ok: true } & T;
+export type AckResult<T extends object = object> = OkAck<T> | ErrorAck;
 
 export type MediaKind = 'audio' | 'video';
 export type TransportDirection = 'send' | 'recv';
@@ -61,7 +61,10 @@ export type SimulcastLayer = 'low' | 'mid' | 'high';
 export interface JoinRequest {
   roomId: string;
 }
-export type JoinResponse = AckResult<{ peers: User[] }>;
+export type JoinResponse = AckResult<{
+  peers: User[];
+  rtpCapabilities?: Record<string, unknown>;
+}>;
 
 export interface LeaveRequest {
   roomId?: string;

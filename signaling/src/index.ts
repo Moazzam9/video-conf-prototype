@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
-import { createSfuStub, type SfuBridge } from '@video-conf/sfu';
+import { createMediasoupSfu, type SfuBridge } from '@video-conf/sfu';
 import type { ApiErrorResponse } from '@video-conf/shared';
 import { registerAuthRoutes } from './auth.js';
 import { loadConfig, type SignalingConfig } from './env.js';
@@ -14,13 +14,14 @@ export interface SignalingServerInstance {
   app: FastifyInstance;
   socket: AttachedSocketServer;
   config: SignalingConfig;
+  sfu: SfuBridge;
 }
 
 const CORRELATION_HEADER = 'x-correlation-id';
 
 export async function buildServer(
   configOverrides: Partial<SignalingConfig> = {},
-  sfu: SfuBridge = createSfuStub(),
+  sfuOverride?: SfuBridge,
 ): Promise<SignalingServerInstance> {
   const config = loadConfig(configOverrides);
 
@@ -48,9 +49,20 @@ export async function buildServer(
     },
   });
 
+  const sfu = sfuOverride ?? createMediasoupSfu({ logger: app.log });
+  if (sfu.init) {
+    await sfu.init();
+  }
+
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header(CORRELATION_HEADER, request.id);
     return payload;
+  });
+
+  app.addHook('onClose', async () => {
+    if (sfu.close) {
+      await sfu.close();
+    }
   });
 
   await app.register(cors, {
@@ -88,11 +100,11 @@ export async function buildServer(
 
   const socket = attachSocketServer(app, config, sfu);
 
-  return { app, socket, config };
+  return { app, socket, config, sfu };
 }
 
 async function start(): Promise<void> {
-  const { app, socket, config } = await buildServer();
+  const { app, socket, config, sfu } = await buildServer();
 
   const shutdown = async (signal: string): Promise<void> => {
     app.log.info({ signal }, 'shutting down signaling server');
@@ -106,7 +118,12 @@ async function start(): Promise<void> {
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info(
-    { port: config.port, corsOrigin: config.corsOrigin, nodeEnv: config.nodeEnv },
+    {
+      port: config.port,
+      corsOrigin: config.corsOrigin,
+      nodeEnv: config.nodeEnv,
+      workerPid: sfu.getWorkerPid?.(),
+    },
     'signaling server listening',
   );
 }

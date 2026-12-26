@@ -66,6 +66,45 @@ async function waitForHealth(baseUrl, timeoutMs = 8000) {
   return false;
 }
 
+const FAKE_DTLS_PARAMETERS = {
+  role: 'client',
+  fingerprints: [
+    {
+      algorithm: 'sha-256',
+      value:
+        '00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF',
+    },
+  ],
+};
+
+function buildVp8SimulcastRtpParameters() {
+  return {
+    mid: '0',
+    codecs: [
+      {
+        mimeType: 'video/VP8',
+        payloadType: 96,
+        clockRate: 90000,
+        parameters: { 'x-google-start-bitrate': 1000 },
+        rtcpFeedback: [
+          { type: 'nack' },
+          { type: 'nack', parameter: 'pli' },
+          { type: 'ccm', parameter: 'fir' },
+          { type: 'goog-remb' },
+          { type: 'transport-cc' },
+        ],
+      },
+    ],
+    headerExtensions: [],
+    encodings: [
+      { rid: 'r0', ssrc: 111111, scaleResolutionDownBy: 4, maxBitrate: 150000 },
+      { rid: 'r1', ssrc: 222222, scaleResolutionDownBy: 2, maxBitrate: 600000 },
+      { rid: 'r2', ssrc: 333333, scaleResolutionDownBy: 1, maxBitrate: 2000000 },
+    ],
+    rtcp: { cname: 'smoke-video', reducedSize: true },
+  };
+}
+
 function startServer(port, extraEnv = {}) {
   const logs = [];
   const child = spawn(process.execPath, [DIST_ENTRY], {
@@ -73,6 +112,8 @@ function startServer(port, extraEnv = {}) {
       ...process.env,
       PORT: String(port),
       NODE_ENV: 'production',
+      MEDIASOUP_MIN_PORT: String(port === PRIMARY_PORT ? 40200 : 40350),
+      MEDIASOUP_MAX_PORT: String(port === PRIMARY_PORT ? 40300 : 40450),
       ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -358,12 +399,81 @@ async function run() {
       `error=${wrongJoinAck.error}`,
     );
 
-    // 9. SFU stub relay check
-    const transportRes = await emitWithAck(c1.socket, 'transport-create', { direction: 'send' });
+    // 9. Real mediasoup SFU signaling round-trip
+    const sendTransportRes = await emitWithAck(c1.socket, 'transport-create', { direction: 'send' });
+    const sendTransport = sendTransportRes.transport;
     record(
-      'Relayed transport-create returns SFU stub sfu-not-ready',
-      transportRes.error === 'sfu-not-ready',
-      `error=${transportRes.error}`,
+      'transport-create (send) returns real WebRtcTransport params',
+      sendTransportRes.ok === true &&
+        Boolean(
+          sendTransport?.id &&
+            sendTransport?.iceParameters &&
+            Array.isArray(sendTransport?.iceCandidates) &&
+            sendTransport?.iceCandidates.length > 0 &&
+            sendTransport?.dtlsParameters,
+        ),
+      `id=${sendTransport?.id ?? 'none'} candidates=${sendTransport?.iceCandidates?.length ?? 0}`,
+    );
+
+    const connectSendRes = await emitWithAck(c1.socket, 'connect-transport', {
+      transportId: sendTransport.id,
+      dtlsParameters: FAKE_DTLS_PARAMETERS,
+    });
+    record(
+      'connect-transport (send) returns ok',
+      connectSendRes.ok === true,
+      `ok=${Boolean(connectSendRes.ok)}`,
+    );
+
+    const newProducerPromise = new Promise((resolve) => {
+      const t = setTimeout(() => resolve(null), 3000);
+      c2.socket.once('new-producer', (evt) => {
+        clearTimeout(t);
+        resolve(evt);
+      });
+    });
+
+    const produceRes = await emitWithAck(c1.socket, 'produce', {
+      transportId: sendTransport.id,
+      kind: 'video',
+      rtpParameters: buildVp8SimulcastRtpParameters(),
+    });
+    const newProducerEvt = await newProducerPromise;
+    record(
+      'produce creates video producer and broadcasts new-producer to peer 2',
+      produceRes.ok === true &&
+        typeof produceRes.producerId === 'string' &&
+        newProducerEvt?.producerId === produceRes.producerId &&
+        newProducerEvt?.userId === peer1Auth.json.user.userId,
+      `producerId=${produceRes.producerId ?? 'none'} broadcastReceived=${Boolean(newProducerEvt)}`,
+    );
+
+    const recvTransportRes = await emitWithAck(c2.socket, 'transport-create', { direction: 'recv' });
+    const recvTransport = recvTransportRes.transport;
+    const connectRecvRes = await emitWithAck(c2.socket, 'connect-transport', {
+      transportId: recvTransport.id,
+      dtlsParameters: FAKE_DTLS_PARAMETERS,
+    });
+    const consumeRes = await emitWithAck(c2.socket, 'consume', {
+      transportId: recvTransport.id,
+      producerId: produceRes.producerId,
+      rtpCapabilities: join2.rtpCapabilities,
+    });
+    const consumerId = consumeRes.consumer?.consumerId;
+    const resumeRes = await emitWithAck(c2.socket, 'resume', { consumerId });
+    const layerRes = await emitWithAck(c2.socket, 'set-preferred-layers', {
+      consumerId,
+      spatialLayer: 0,
+    });
+    record(
+      'Peer 2 consume, resume, and set-preferred-layers succeed',
+      recvTransportRes.ok === true &&
+        connectRecvRes.ok === true &&
+        consumeRes.ok === true &&
+        Boolean(consumerId) &&
+        resumeRes.ok === true &&
+        layerRes.ok === true,
+      `consumerId=${consumerId ?? 'none'} resume=${Boolean(resumeRes.ok)} layers=${Boolean(layerRes.ok)}`,
     );
 
     // 10. 11th join to full room -> room-full
@@ -398,20 +508,36 @@ async function run() {
       `error=${join11.error}`,
     );
 
-    // 11. Peer-left on disconnect
+    // 11. Peer-left and producer-closed on disconnect
     const peerLeftPromise = new Promise((resolve) => {
       const t = setTimeout(() => resolve(null), 3000);
-      c1.socket.once('peer-left', (evt) => {
+      c2.socket.once('peer-left', (evt) => {
         clearTimeout(t);
         resolve(evt);
       });
     });
-    c2.socket.disconnect();
-    const peerLeft = await peerLeftPromise;
+    const producerClosedPromise = new Promise((resolve) => {
+      const t = setTimeout(() => resolve(null), 3000);
+      c2.socket.once('producer-closed', (evt) => {
+        clearTimeout(t);
+        resolve(evt);
+      });
+    });
+    c1.socket.disconnect();
+    const [peerLeft, producerClosed] = await Promise.all([peerLeftPromise, producerClosedPromise]);
     record(
-      'Peer disconnect emits peer-left to remaining peers',
-      peerLeft?.userId === peer2Auth.json.user.userId,
-      `received=${Boolean(peerLeft)}`,
+      'Peer 1 disconnect emits peer-left and producer-closed to remaining peers',
+      peerLeft?.userId === peer1Auth.json.user.userId &&
+        producerClosed?.producerId === produceRes.producerId,
+      `peerLeft=${Boolean(peerLeft)} producerClosed=${Boolean(producerClosed)}`,
+    );
+
+    // Confirm signaling logs include mediasoup worker pid on startup
+    const primaryLogsNow = primary.getLogs();
+    record(
+      'Signaling process logs mediasoup worker pid on startup',
+      /"workerPid":\d+/.test(primaryLogsNow),
+      'workerPid present=' + /"workerPid":\d+/.test(primaryLogsNow),
     );
 
     // Allow final logs to flush.

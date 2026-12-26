@@ -1,3 +1,4 @@
+import type { types } from 'mediasoup';
 import type {
   ConnectTransportRequest,
   ConnectTransportResponse,
@@ -12,6 +13,63 @@ import type {
   TransportCreateRequest,
   TransportCreateResponse,
 } from '@video-conf/shared';
+import {
+  MEDIA_CODECS,
+  SIMULCAST_ENCODINGS,
+  VIDEO_CODEC_OPTIONS,
+  loadMediasoupConfig,
+  type MediasoupConfig,
+  type SimulcastEncoding,
+} from './config.js';
+import {
+  consume,
+  getConsumerStats,
+  setPreferredLayers,
+  type CreatedConsumerParams,
+} from './consumer.js';
+import { produce } from './producer.js';
+import { SfuRoomStore, type ProducerSummary } from './room.js';
+import {
+  clearAllRouters,
+  closeRouterForRoom,
+  createRouterForRoom,
+  getRouterForRoom,
+  getRouterRtpCapabilities as getCachedRouterRtpCapabilities,
+} from './router.js';
+import {
+  connectTransport,
+  createWebRtcTransport,
+  type CreatedTransportParams,
+} from './transport.js';
+import { closeWorker, getWorker, initWorker, type SfuLogger } from './worker.js';
+
+export {
+  MEDIA_CODECS,
+  SIMULCAST_ENCODINGS,
+  VIDEO_CODEC_OPTIONS,
+  loadMediasoupConfig,
+  initWorker,
+  getWorker,
+  closeWorker,
+  createRouterForRoom,
+  getRouterForRoom,
+  closeRouterForRoom,
+  createWebRtcTransport,
+  connectTransport,
+  produce,
+  consume,
+  setPreferredLayers,
+  getConsumerStats,
+  SfuRoomStore,
+};
+export type {
+  MediasoupConfig,
+  SimulcastEncoding,
+  SfuLogger,
+  ProducerSummary,
+  CreatedTransportParams,
+  CreatedConsumerParams,
+};
 
 export interface SfuPeerContext {
   roomId: string;
@@ -35,13 +93,273 @@ export interface SfuBridge {
     ctx: SfuPeerContext,
     req: SetPreferredLayersRequest,
   ): Promise<SetPreferredLayersResponse>;
-  closePeer(ctx: SfuPeerContext): Promise<void>;
+  closePeer(ctx: SfuPeerContext): Promise<string[]>;
+  getRouterRtpCapabilities?(roomId: string): Promise<types.RtpCapabilities>;
+  init?(): Promise<void>;
+  close?(): Promise<void>;
+  getWorkerPid?(): number;
+  getRoomCount?(): number;
+}
+
+export interface MediasoupSfu extends SfuBridge {
+  init(): Promise<void>;
+  close(): Promise<void>;
+  getWorkerPid(): number;
+  getRouterRtpCapabilities(roomId: string): Promise<types.RtpCapabilities>;
+  listProducers(roomId: string, excludeSocketId?: string): ProducerSummary[];
+  getConsumerStats(consumerId: string): Promise<types.ConsumerStat[] | null>;
+  getRoomCount(): number;
+  getCachedRouterRtpCapabilities(roomId: string): types.RtpCapabilities | undefined;
+}
+
+export interface CreateMediasoupSfuOptions {
+  config?: Partial<MediasoupConfig>;
+  logger?: SfuLogger;
+  onWorkerDied?: (error: Error, correlationId: string) => void;
+}
+
+export function createMediasoupSfu(options: CreateMediasoupSfuOptions = {}): MediasoupSfu {
+  const store = new SfuRoomStore();
+  let resolvedConfig: MediasoupConfig | null = null;
+  let initialized = false;
+
+  const getConfig = (): MediasoupConfig => {
+    if (!resolvedConfig) {
+      resolvedConfig = loadMediasoupConfig(options.config);
+    }
+    return resolvedConfig;
+  };
+
+  const isReady = (): boolean => initialized;
+
+  return {
+    async init() {
+      const cfg = getConfig();
+      await initWorker(cfg, options.logger, options.onWorkerDied);
+      initialized = true;
+    },
+
+    async close() {
+      initialized = false;
+      store.clearAll(options.logger);
+      clearAllRouters(options.logger);
+      await closeWorker(options.logger);
+    },
+
+    getWorkerPid() {
+      return getWorker().pid;
+    },
+
+    async getRouterRtpCapabilities(roomId: string) {
+      const room = await store.getOrCreateRoom(roomId, options.logger);
+      return room.router.rtpCapabilities;
+    },
+
+    getCachedRouterRtpCapabilities(roomId: string) {
+      return getCachedRouterRtpCapabilities(roomId);
+    },
+
+    listProducers(roomId: string, excludeSocketId?: string) {
+      return store.listProducers(roomId, excludeSocketId);
+    },
+
+    async getConsumerStats(consumerId: string) {
+      const consumer = store.findConsumerGlobal(consumerId);
+      if (!consumer) return null;
+      return getConsumerStats(consumer);
+    },
+
+    getRoomCount() {
+      return store.getActiveRoomCount();
+    },
+
+    async createTransport(ctx, req) {
+      if (!isReady()) return { error: 'sfu-not-ready' };
+      try {
+        const direction = req?.direction === 'recv' ? 'recv' : 'send';
+        const { room, peer } = await store.addPeer(
+          ctx.roomId,
+          ctx.socketId,
+          ctx.socketId,
+          ctx.userId,
+          options.logger,
+        );
+        const { transport, params } = await createWebRtcTransport(
+          room.router,
+          { direction },
+          getConfig(),
+          options.logger,
+        );
+        peer.transports.set(transport.id, transport);
+        return { ok: true as const, transport: params };
+      } catch (err) {
+        options.logger?.error(
+          { roomId: ctx.roomId, userId: ctx.userId, errName: err instanceof Error ? err.name : 'unknown' },
+          'createTransport failed',
+        );
+        return { error: 'internal-error', message: 'Failed to create WebRTC transport' };
+      }
+    },
+
+    async connectTransport(ctx, req) {
+      if (!isReady()) return { error: 'sfu-not-ready' };
+      if (!req?.transportId || !req?.dtlsParameters) {
+        return { error: 'invalid-request', message: 'transportId and dtlsParameters are required' };
+      }
+      const transport = store.findTransport(ctx.roomId, ctx.socketId, req.transportId);
+      if (!transport) {
+        return { error: 'invalid-request', message: 'Transport not found' };
+      }
+      try {
+        await connectTransport(
+          transport,
+          req.dtlsParameters as unknown as types.DtlsParameters,
+          options.logger,
+        );
+        return { ok: true as const };
+      } catch (err) {
+        options.logger?.error(
+          { roomId: ctx.roomId, userId: ctx.userId, errName: err instanceof Error ? err.name : 'unknown' },
+          'connectTransport failed',
+        );
+        return { error: 'invalid-request', message: 'Failed to connect transport' };
+      }
+    },
+
+    async produce(ctx, req) {
+      if (!isReady()) return { error: 'sfu-not-ready' };
+      if (!req?.transportId || !req?.kind || !req?.rtpParameters) {
+        return { error: 'invalid-request', message: 'transportId, kind, and rtpParameters are required' };
+      }
+      const peer = store.getPeer(ctx.roomId, ctx.socketId);
+      const transport = peer?.transports.get(req.transportId);
+      if (!peer || !transport || transport.closed) {
+        return { error: 'invalid-request', message: 'Transport not found' };
+      }
+      try {
+        const { producer, id } = await produce(
+          transport,
+          req.kind,
+          req.rtpParameters as unknown as types.RtpParameters,
+          undefined,
+          req.appData,
+          options.logger,
+        );
+        peer.producers.set(id, producer);
+        producer.on('transportclose', () => {
+          peer.producers.delete(id);
+        });
+        return { ok: true as const, producerId: id };
+      } catch (err) {
+        options.logger?.error(
+          { roomId: ctx.roomId, userId: ctx.userId, errName: err instanceof Error ? err.name : 'unknown' },
+          'produce failed',
+        );
+        return { error: 'invalid-request', message: 'Failed to create producer' };
+      }
+    },
+
+    async consume(ctx, req) {
+      if (!isReady()) return { error: 'sfu-not-ready' };
+      if (!req?.transportId || !req?.producerId || !req?.rtpCapabilities) {
+        return {
+          error: 'invalid-request',
+          message: 'transportId, producerId, and rtpCapabilities are required',
+        };
+      }
+      const room = store.getRoom(ctx.roomId);
+      const peer = room?.peers.get(ctx.socketId);
+      const transport = peer?.transports.get(req.transportId);
+      if (!room || !peer || !transport || transport.closed) {
+        return { error: 'invalid-request', message: 'Room or transport not found' };
+      }
+      try {
+        const { consumer, params } = await consume(
+          room.router,
+          transport,
+          req.producerId,
+          req.rtpCapabilities as unknown as types.RtpCapabilities,
+          options.logger,
+        );
+        peer.consumers.set(consumer.id, consumer);
+        consumer.on('transportclose', () => {
+          peer.consumers.delete(consumer.id);
+        });
+        consumer.on('producerclose', () => {
+          peer.consumers.delete(consumer.id);
+        });
+        return {
+          ok: true as const,
+          consumer: {
+            consumerId: params.id,
+            producerId: params.producerId,
+            kind: params.kind,
+            rtpParameters: params.rtpParameters,
+            producerPaused: params.producerPaused,
+          },
+        };
+      } catch (err) {
+        options.logger?.error(
+          { roomId: ctx.roomId, userId: ctx.userId, errName: err instanceof Error ? err.name : 'unknown' },
+          'consume failed',
+        );
+        return { error: 'invalid-request', message: 'Failed to create consumer' };
+      }
+    },
+
+    async resume(ctx, req) {
+      if (!isReady()) return { error: 'sfu-not-ready' };
+      if (!req?.consumerId) {
+        return { error: 'invalid-request', message: 'consumerId is required' };
+      }
+      const consumer = store.findConsumer(ctx.roomId, ctx.socketId, req.consumerId);
+      if (!consumer) {
+        return { error: 'invalid-request', message: 'Consumer not found' };
+      }
+      try {
+        await consumer.resume();
+        options.logger?.info({ consumerId: consumer.id }, 'mediasoup consumer resumed');
+        return { ok: true as const };
+      } catch (err) {
+        options.logger?.error(
+          { roomId: ctx.roomId, userId: ctx.userId, errName: err instanceof Error ? err.name : 'unknown' },
+          'resume failed',
+        );
+        return { error: 'invalid-request', message: 'Failed to resume consumer' };
+      }
+    },
+
+    async setPreferredLayers(ctx, req) {
+      if (!isReady()) return { error: 'sfu-not-ready' };
+      if (!req?.consumerId || typeof req.spatialLayer !== 'number') {
+        return { error: 'invalid-request', message: 'consumerId and spatialLayer are required' };
+      }
+      const consumer = store.findConsumer(ctx.roomId, ctx.socketId, req.consumerId);
+      if (!consumer) {
+        return { error: 'invalid-request', message: 'Consumer not found' };
+      }
+      try {
+        await setPreferredLayers(consumer, req.spatialLayer, req.temporalLayer, options.logger);
+        return { ok: true as const };
+      } catch (err) {
+        options.logger?.error(
+          { roomId: ctx.roomId, userId: ctx.userId, errName: err instanceof Error ? err.name : 'unknown' },
+          'setPreferredLayers failed',
+        );
+        return { error: 'invalid-request', message: 'Failed to set preferred layers' };
+      }
+    },
+
+    async closePeer(ctx) {
+      return store.removePeer(ctx.roomId, ctx.socketId, options.logger);
+    },
+  };
 }
 
 const NOT_READY = { error: 'sfu-not-ready' } as const;
 
 /**
- * Stage 2 placeholder SFU bridge. Replaced by the mediasoup implementation in Stage 3.
+ * Stub SfuBridge kept for unit tests and isolated signaling checks.
  */
 export function createSfuStub(): SfuBridge {
   return {
@@ -64,7 +382,7 @@ export function createSfuStub(): SfuBridge {
       return NOT_READY;
     },
     async closePeer() {
-      // No-op in Stage 2 stub.
+      return [];
     },
   };
 }

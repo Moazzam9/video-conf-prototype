@@ -86,3 +86,19 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** Avoids ESLint warnings while `@video-conf/web` has no `react` dependency installed yet.
 - **What would change it:** Installing `react` in `@video-conf/web` during Stage 4.
 - **Fallback:** Switch `settings.react.version` to `'detect'` or pin it to the exact installed React major version.
+
+## D-011: mediasoup Version Pin — `mediasoup@3.19.3` on Node `v20.19.5`
+
+- **Date:** 2026-12-26
+- **Decision:** Pin `mediasoup@3.19.3` (exact version) in `@video-conf/sfu` while developing on Node `v20.19.5`.
+- **Rationale:** Latest `mediasoup` `3.40.0` requires Node `>=22.12`. `3.19.3` is the latest official release supporting Node `>=20` and provides the full required SFU surface (simulcast encodings, `WebRtcTransport`, producers/consumers, `getStats`, `setPreferredLayers`). On Windows x64, `mediasoup@3.19.3` installs cleanly using its prebuilt `mediasoup-worker.exe` binary (5.1 MB) without needing Visual Studio C++ Build Tools (`Python 3.12.10` present; no compiler on `PATH`).
+- **What would change it:** Upgrading the runtime/CI environment to Node 22 LTS (recommended for production).
+- **Fallback:** **Production note:** Node 20 is approaching/past EOL; for production, upgrade to **Node 22 LTS** and **`mediasoup` 3.40+**.
+
+## D-012: SFU Deployment Model — In-Process with Signaling
+
+- **Date:** 2026-12-26
+- **Decision:** Run the single `mediasoup` worker **in-process** inside the signaling server (`@video-conf/signaling` calls `@video-conf/sfu`'s `createMediasoupSfu()` through the existing `SfuBridge` interface).
+- **Rationale:** Simpler local development, single service deployment (e.g., one Render/VM instance), fewer moving parts, and zero IPC/HTTP serialization overhead between signaling and media control calls. Keeping the `SfuBridge` interface intact preserves clean separation and reversibility.
+- **What would change it:** Needing independent horizontal scaling of SFU media nodes vs. signaling servers, multi-worker CPU pinning per core, or deploying signaling behind serverless/edge hosts that cannot expose UDP media ports.
+- **Fallback:** Split `@video-conf/sfu` into a standalone process/service behind a lightweight HTTP/gRPC/IPC implementation of the same `SfuBridge` interface.

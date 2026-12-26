@@ -12,10 +12,12 @@
     }
   },
   "dependencies": {
-    "@video-conf/shared": "*"
+    "@video-conf/shared": "*",
+    "mediasoup": "3.19.3"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "smoke": "node scripts/smoke-test.mjs"
   }
 }

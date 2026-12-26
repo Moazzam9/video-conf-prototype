@@ -119,18 +119,28 @@ export function attachSocketServer(
       socket.data.joinedRoomId = undefined;
       const removed = rooms.leaveRoom(roomId, socket.id);
       await socket.leave(roomId);
-      await sfu.closePeer({
+      const closedProducerIds = await sfu.closePeer({
         roomId,
         socketId: socket.id,
         userId: socket.data.user.userId,
       });
+
+      for (const producerId of closedProducerIds) {
+        socket.to(roomId).emit(SOCKET_EVENTS.PRODUCER_CLOSED, {
+          producerId,
+          userId: socket.data.user.userId,
+        });
+      }
 
       if (removed) {
         socket.to(roomId).emit(SOCKET_EVENTS.PEER_LEFT, {
           userId: removed.userId,
           roomId,
         });
-        log.info({ roomId, remaining: rooms.getRoomSize(roomId) }, 'peer left room');
+        log.info(
+          { roomId, remaining: rooms.getRoomSize(roomId), closedProducers: closedProducerIds.length },
+          'peer left room',
+        );
       }
     };
 
@@ -162,9 +172,28 @@ export function attachSocketServer(
       socket.data.joinedRoomId = roomId;
       await socket.join(roomId);
 
+      let rtpCapabilities: Record<string, unknown> | undefined;
+      if (sfu.getRouterRtpCapabilities) {
+        try {
+          rtpCapabilities = (await sfu.getRouterRtpCapabilities(roomId)) as unknown as Record<
+            string,
+            unknown
+          >;
+        } catch (err) {
+          log.error(
+            { roomId, errName: err instanceof Error ? err.name : 'unknown' },
+            'failed to fetch router RTP capabilities on join',
+          );
+        }
+      }
+
       socket.to(roomId).emit(SOCKET_EVENTS.PEER_JOINED, { user });
       log.info({ roomId, roomSize: rooms.getRoomSize(roomId) }, 'peer joined room');
-      return safeAck(ack, { ok: true as const, peers: joined.existingPeers });
+      return safeAck(ack, {
+        ok: true as const,
+        peers: joined.existingPeers,
+        ...(rtpCapabilities ? { rtpCapabilities } : {}),
+      });
     });
 
     socket.on(SOCKET_EVENTS.LEAVE, async (_req, ack) => {
