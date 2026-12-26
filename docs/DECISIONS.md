@@ -1,3 +1,72 @@
 # Decisions Log
 
-Record architectural, library, and trade-off decisions here as they are made: date, context, decision, alternatives considered, and consequences.
+Record architectural, library, and trade-off decisions here. Every entry includes: **Date**, **Decision**, **Rationale**, **What would change it**, and **Fallback**.
+
+---
+
+## D-001: Topology — SFU over Mesh
+
+- **Date:** 2026-12-26
+- **Decision:** Use a Selective Forwarding Unit (SFU) with simulcast and selective forwarding instead of full-mesh P2P.
+- **Rationale:** Mesh fails client uplink by N=10 (`18.0 Mbps`) and collapses at N=50 (`98.0 Mbps`). An SFU caps client upload at one simulcast bundle (`2.75 Mbps`), lowers client download to `3.2 Mbps` at N=10 / `9.2 Mbps` at N=50 via selective forwarding, and keeps server media egress at `460 Mbps` at N=50 (within a 1 Gbps NIC) without MCU transcoding costs. Full math is in [ARCHITECTURE_MEMO.md](./ARCHITECTURE_MEMO.md).
+- **What would change it:** Rooms strictly capped at ≤ 4 participants with zero server budget (mesh), all-mobile data-capped audience (MCU or tighter simulcast caps), or a mandatory zero-ops constraint.
+- **Fallback:** Full-mesh P2P for ≤ 4 participants, or a managed SFU free tier.
+
+## D-002: SFU Library — mediasoup
+
+- **Date:** 2026-12-26
+- **Decision:** Use `mediasoup` (single worker, one router per room, separate send/receive `WebRtcTransport`s) as the SFU media plane.
+- **Rationale:** Node.js/TypeScript native integration, mature `mediasoup-client` SDK, explicit control over simulcast encodings, `preferredLayers`, pause/resume, and transport stats — ideal for a prototype that demonstrates WebRTC mechanics without hiding them behind a black-box platform.
+- **What would change it:** Need for turnkey horizontal clustering, built-in ingress/egress/recording, Go-native ops team, or Windows-native local dev friction if C++ worker builds block setup.
+- **Fallback:** Self-hosted LiveKit (single binary, built-in signaling and SDKs).
+
+## D-003: Signaling Stack — Fastify + Socket.IO
+
+- **Date:** 2026-12-26
+- **Decision:** Implement the signaling/control plane with Fastify (HTTP REST for health and `/turn-credentials`) and Socket.IO (bidirectional room/WebRTC signaling), keeping room state in memory and protocol types in `@video-conf/shared`.
+- **Rationale:** Fastify gives fast, schema-friendly HTTP endpoints and clean structured logging hooks; Socket.IO provides reliable reconnection, room primitives, typed events, and straightforward JWT handshake auth. Keeping signaling separate from the SFU simplifies reasoning and testing.
+- **What would change it:** Multi-node signaling horizontal scale (requiring a Redis adapter/state store) or strict requirement for raw standards-based WebSocket with zero Socket.IO framing overhead.
+- **Fallback:** Fastify with `@fastify/websocket` and a minimal JSON-RPC envelope (plus Redis pub/sub for multi-node).
+
+## D-004: Simulcast Layers — 180p / 360p / 720p
+
+- **Date:** 2026-12-26
+- **Decision:** Publish three video simulcast encodings per camera producer:
+  - Low: 180p @ **0.15 Mbps** (`scaleResolutionDownBy: 4`, `maxBitrate: 150000`)
+  - Mid: 360p @ **0.6 Mbps** (`scaleResolutionDownBy: 2`, `maxBitrate: 600000`)
+  - High: 720p @ **2.0 Mbps** (`scaleResolutionDownBy: 1`, `maxBitrate: 2000000`)
+- **Rationale:** Provides a crisp step ladder spanning small gallery thumbnails (180p), medium grid/pinned tiles (360p), and active-speaker/fullscreen view (720p) for only `+0.75 Mbps` (`+37.5%`) upload overhead over a single 720p stream (`2.75 Mbps` total). Keeps N=50 unpaginated egress at `460 Mbps`.
+- **What would change it:** Predominantly mobile/low-uplink users (cap top layer at 360p/480p or use 2 layers), 1080p screen-share/conference requirements, or switching to AV1/VP9 SVC.
+- **Fallback:** Two-layer simulcast (180p @ 0.15 Mbps + 540p/720p @ 1.2–1.5 Mbps) or single-layer VP9/AV1 SVC where client/browser support is universal.
+
+## D-005: ICE Transport Policy Default — `all`
+
+- **Date:** 2026-12-26
+- **Decision:** Default client `iceTransportPolicy` to `all` (host + server-reflexive + relay candidates), with an explicit UI toggle to switch to `relay` (TURN-only).
+- **Rationale:** Using `all` allows direct UDP paths to the SFU when permitted, minimizing latency and TURN relay bandwidth charges. **Privacy trade-off:** `all` lets ICE probe direct host/srflx candidates (revealing the client's public IP to the SFU, and local host IPs/mDNS candidates inside browser gathering). Exposing the `relay` toggle demonstrates TURN-only routing and lets privacy-sensitive or restrictive-NAT sessions avoid direct IP exposure to the media host.
+- **What would change it:** Strict compliance/privacy policy forbidding direct IP exposure to media servers, or enterprise networks where non-TURN UDP always fails.
+- **Fallback:** Default `iceTransportPolicy` to `relay` globally (requires sufficient TURN capacity/budget).
+
+## D-006: TURN Credential Mode — HMAC Preferred, Static Server-Side Acceptable
+
+- **Date:** 2026-12-26
+- **Decision:** Fetch TURN credentials exclusively via authenticated `GET /turn-credentials` (server-side only, TTL **600 s**). Prefer **HMAC/REST ephemeral credentials** (`TURN_API_KEY`, e.g., Metered), while supporting pre-provisioned static credentials (`TURN_USERNAME` / `TURN_CREDENTIAL`) strictly on the server as a secondary mode. Never embed TURN secrets in the client bundle.
+- **Rationale:** Ephemeral time-limited credentials prevent replay/abuse if a client token leaks and rotate automatically every 10 minutes. Server-side-only static mode exists purely as a pragmatic fallback for local/staging providers that do not expose an HMAC API.
+- **What would change it:** Zero external TURN provider budget (requiring self-hosted `coturn` with `use-auth-secret` REST HMAC) or strict enterprise requirement for shorter TTLs (e.g., 60–120 s).
+- **Fallback:** Self-hosted `coturn` configured with shared HMAC secret and the same `/turn-credentials` contract.
+
+## D-007: Deliberately Out of Scope for v1
+
+- **Date:** 2026-12-26
+- **Decision:** Deliberately exclude **E2EE**, **100-room horizontal scale/clustering**, **recording**, and **full authentication UI/account persistence** from the prototype.
+- **Rationale:** Each item adds substantial orthogonal complexity without changing the core architectural proof (SFU + simulcast + selective forwarding + clean signaling/media separation + secure TURN/JWT flow). Keeping scope tight maximizes reliability and verification depth within prototype time constraints.
+- **What would change it:** Explicit requirement from stakeholders for HIPAA/zero-knowledge E2EE, multi-region load testing, compliance recording, or production user onboarding.
+- **Fallback:** Document clean extension points: WebRTC Encoded Transform/SFrame for E2EE, mediasoup `pipeToRouter` + Redis signaling for multi-room clustering, plain-RTP/FFmpeg egress worker for recording, and OIDC/OAuth2 issuing the same JWT claims for auth.
+
+## D-008: TypeScript Strict Monorepo & Shared Contract Package
+
+- **Date:** 2026-12-26
+- **Decision:** Use npm workspaces with four packages (`@video-conf/shared`, `@video-conf/signaling`, `@video-conf/sfu`, `@video-conf/web`), strict TypeScript (`strict`, `noUncheckedIndexedAccess`), ESLint + Prettier, and shared signaling/media types centralized in `shared`.
+- **Rationale:** Prevents protocol drift between signaling server, SFU wrapper, and browser client while avoiding heavy monorepo tooling (Turborepo/Nx) unnecessary at four packages.
+- **What would change it:** Workspace count growing past ~10 packages or slow CI rebuilds requiring task caching.
+- **Fallback:** Add Turborepo/Nx task orchestration without changing package boundaries.
