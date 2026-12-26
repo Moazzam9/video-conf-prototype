@@ -62,7 +62,9 @@ export async function createWebRtcTransport(
       transportId: transport.id,
       direction: options.direction,
       enableUdp: config.enableUdp,
+      enableTcp: true,
       candidateCount: transport.iceCandidates.length,
+      protocols: transport.iceCandidates.map((c) => c.protocol),
     },
     'mediasoup WebRtcTransport created',
   );

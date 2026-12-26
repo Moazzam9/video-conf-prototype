@@ -158,3 +158,11 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** `npm run dev --workspaces --if-present` executes long-running workspace dev scripts sequentially, so `web` would never start while `signaling` stays running. Explicit two-terminal commands avoid adding an extra process-runner dependency (`concurrently`) and succeeded cleanly in the `146.3 s` fresh-clone test.
 - **What would change it:** Wanting a single-command dev experience for contributors.
 - **Fallback:** Add `concurrently` (or a small Node launcher script) to root `dev`.
+
+## D-020: Production Serving Architecture — Option A Single Service (`@fastify/static`)
+
+- **Date:** 2026-12-26
+- **Decision:** Deploy as **one Render web service** (`render.yaml`) where `@video-conf/signaling` serves the built React client (`web/dist`) via `@fastify/static@8.3.0` at `/`, with a SPA fallback to `index.html` for non-API/non-socket `GET` routes. In production builds, empty/unset `VITE_API_URL` resolves to same-origin relative URLs (`''` for `fetch`, `io(options)` for Socket.IO).
+- **Rationale:** One URL, same origin (eliminates cross-origin CORS issues in production), single Render free-tier service to manage and monitor, and simpler rollback. Additionally, `web/vite.config.ts` loads the root `.env` only during `vite dev` (`command === 'serve'`) so local dev `VITE_API_URL=http://localhost:3001` is never accidentally baked into production `web/dist` builds.
+- **What would change it:** Wanting CDN edge caching for static assets independently of signaling restarts, or splitting signaling and SFU onto separate hosts.
+- **Fallback:** Option B — deploy `web/dist` as a Render Static Site and set `CORS_ORIGIN` / `WEB_ORIGIN` on the backend plus `VITE_API_URL` on the static site.

@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import cors from '@fastify/cors';
+import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { createMediasoupSfu, type SfuBridge } from '@video-conf/sfu';
 import type { ApiErrorResponse } from '@video-conf/shared';
@@ -93,10 +95,59 @@ export async function buildServer(
   });
 
   app.get('/health', async () => ({ status: 'ok' }));
-  app.get('/ready', async () => ({ status: 'ok' }));
+  app.get('/ready', async (_request, reply) => {
+    if (sfu.checkReady) {
+      const readiness = await sfu.checkReady();
+      if (!readiness.ok) {
+        return reply.status(503).send({
+          status: 'not-ready',
+          reason: readiness.reason ?? 'sfu-unavailable',
+        });
+      }
+      return reply.status(200).send({
+        status: 'ok',
+        workerPid: readiness.workerPid,
+      });
+    }
+    return reply.status(200).send({ status: 'ok' });
+  });
 
   registerAuthRoutes(app, config);
   registerTurnRoutes(app, config);
+
+  // Option A single-service hosting: serve built React client (web/dist) at /.
+  const webDistDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
+  if (fs.existsSync(path.join(webDistDir, 'index.html'))) {
+    await app.register(fastifyStatic, {
+      root: webDistDir,
+      prefix: '/',
+      wildcard: false,
+    });
+
+    app.setNotFoundHandler((request, reply) => {
+      const urlPath = request.url.split('?')[0] ?? '/';
+      const isApiOrSocket =
+        urlPath === '/health' ||
+        urlPath === '/ready' ||
+        urlPath === '/turn-credentials' ||
+        urlPath.startsWith('/auth/') ||
+        urlPath.startsWith('/socket.io');
+
+      if (request.method === 'GET' && !isApiOrSocket) {
+        return reply.type('text/html').sendFile('index.html');
+      }
+
+      const body: ApiErrorResponse = {
+        error: 'Not found',
+        code: 'invalid-request',
+      };
+      return reply.status(404).send(body);
+    });
+
+    app.log.info({ webDistDir }, 'serving static web client from web/dist');
+  } else {
+    app.log.warn({ webDistDir }, 'web/dist/index.html not found; static client serving disabled');
+  }
 
   const socket = attachSocketServer(app, config, sfu);
 

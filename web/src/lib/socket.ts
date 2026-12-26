@@ -3,16 +3,25 @@ import type { ClientToServerEvents, ServerToClientEvents } from '@video-conf/sha
 
 export type SignalingSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
-export const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3001').replace(/\/+$/, '');
+const rawApiUrl = import.meta.env.VITE_API_URL;
+export const API_URL = (
+  rawApiUrl !== undefined
+    ? rawApiUrl.trim()
+    : import.meta.env.DEV
+      ? 'http://localhost:3001'
+      : ''
+).replace(/\/+$/, '');
 
 export function createSignalingSocket(token: string, roomId: string): SignalingSocket {
-  return io(API_URL, {
+  const options = {
     autoConnect: false,
     auth: { token, roomId },
     reconnection: true,
     reconnectionAttempts: Infinity,
-    transports: ['websocket', 'polling'],
-  });
+    transports: ['websocket', 'polling'] as string[],
+  };
+  // When API_URL is empty (same-origin production build), let Socket.IO connect to window.location.origin.
+  return API_URL ? io(API_URL, options) : io(options);
 }
 
 export function emitWithAck<TRes>(

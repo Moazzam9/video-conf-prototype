@@ -120,6 +120,7 @@ export interface SfuBridge {
   listProducers?(roomId: string, excludeSocketId?: string): ProducerSummary[];
   init?(): Promise<void>;
   close?(): Promise<void>;
+  checkReady?(): Promise<{ ok: boolean; workerPid?: number; reason?: string }>;
   getWorkerPid?(): number;
   getRoomCount?(): number;
 }
@@ -127,6 +128,7 @@ export interface SfuBridge {
 export interface MediasoupSfu extends SfuBridge {
   init(): Promise<void>;
   close(): Promise<void>;
+  checkReady(): Promise<{ ok: boolean; workerPid?: number; reason?: string }>;
   getWorkerPid(): number;
   getRouterRtpCapabilities(roomId: string): Promise<types.RtpCapabilities>;
   listProducers(roomId: string, excludeSocketId?: string): ProducerSummary[];
@@ -182,6 +184,27 @@ export function createMediasoupSfu(options: CreateMediasoupSfuOptions = {}): Med
 
     getWorkerPid() {
       return getWorker().pid;
+    },
+
+    async checkReady() {
+      if (!initialized) {
+        return { ok: false, reason: 'sfu-not-initialized' };
+      }
+      try {
+        const worker = getWorker();
+        if (worker.closed) {
+          return { ok: false, reason: 'worker-closed' };
+        }
+        // Probe router creation to verify the worker IPC loop is responsive.
+        const probeRouter = await worker.createRouter({ mediaCodecs: MEDIA_CODECS });
+        probeRouter.close();
+        return { ok: true, workerPid: worker.pid };
+      } catch (err) {
+        return {
+          ok: false,
+          reason: err instanceof Error ? err.message : 'worker-unhealthy',
+        };
+      }
     },
 
     async getRouterRtpCapabilities(roomId: string) {

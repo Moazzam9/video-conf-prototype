@@ -88,7 +88,7 @@ A browser-based video conferencing prototype built around a **mediasoup Selectiv
 
 ## Public demo
 
-> Placeholder — public deployment URL and verification results will be added in **Stage 11**.
+> **(Pending user deployment)** — Public Render URL and post-deploy verification results will be added after the manual Render deploy steps in [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) are completed (before Stage 12).
 
 ## Security
 
@@ -118,3 +118,4 @@ See [docs/FAILURE_SCALE_REVIEW.md](./docs/FAILURE_SCALE_REVIEW.md) for the full 
 - [docs/WALKTHROUGH.md](./docs/WALKTHROUGH.md) — 15-minute recorded walkthrough script and latency metric definitions
 - [docs/FAILURE_SCALE_REVIEW.md](./docs/FAILURE_SCALE_REVIEW.md) — Half-page review of downlink drop, 100-room scaling, and security gaps
 - [docs/DEMO.md](./docs/DEMO.md) — Step-by-step live demo script and troubleshooting guide
+- [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) — Render Option A deployment runbook, env vars, UDP/IP caveats, and rollback
