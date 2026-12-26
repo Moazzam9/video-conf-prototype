@@ -14,7 +14,8 @@ export function App() {
         {room.status === 'in-call' && room.localUser && (
           <div className="room-meta">
             Room: <strong>{room.localUser.roomId}</strong> ·{' '}
-            <span>{room.remoteTiles.length + 1} participant(s)</span>
+            <span>{room.remoteTiles.length + 1} participant(s)</span> ·{' '}
+            <span>ICE: {room.iceTransportPolicy}</span>
           </div>
         )}
       </header>

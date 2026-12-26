@@ -6,6 +6,7 @@ import {
   type AuthTokenResponse,
   type JoinResponse,
   type NewProducerEvent,
+  type TurnCredentials,
   type User,
 } from '@video-conf/shared';
 import type { AdaptationNotice } from '../components/AdaptationBadge';
@@ -43,12 +44,17 @@ export interface RoomState {
   isCameraOff: boolean;
   isReceiveOnly: boolean;
   isLowBandwidthSimulated: boolean;
+  iceTransportPolicy: RTCIceTransportPolicy;
   permissionNotice: string | null;
   error: string | null;
   remoteTiles: RemoteTile[];
   peerStats: Record<string, PeerStats>;
   latestAdaptation: AdaptationNotice | null;
-  joinRoom: (input: { displayName: string; roomId: string }) => Promise<void>;
+  joinRoom: (input: {
+    displayName: string;
+    roomId: string;
+    iceTransportPolicy?: RTCIceTransportPolicy;
+  }) => Promise<void>;
   leaveRoom: () => Promise<void>;
   toggleMute: () => void;
   toggleCamera: () => void;
@@ -111,6 +117,7 @@ export function useRoom(): RoomState {
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [isReceiveOnly, setIsReceiveOnly] = useState(false);
   const [isLowBandwidthSimulated, setIsLowBandwidthSimulated] = useState(false);
+  const [iceTransportPolicy, setIceTransportPolicy] = useState<RTCIceTransportPolicy>('all');
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [remoteTiles, setRemoteTiles] = useState<RemoteTile[]>([]);
@@ -511,11 +518,20 @@ export function useRoom(): RoomState {
   }, [status]);
 
   const joinRoom = useCallback(
-    async ({ displayName, roomId }: { displayName: string; roomId: string }) => {
+    async ({
+      displayName,
+      roomId,
+      iceTransportPolicy: selectedPolicy = 'all',
+    }: {
+      displayName: string;
+      roomId: string;
+      iceTransportPolicy?: RTCIceTransportPolicy;
+    }) => {
       const sessionId = ++sessionIdRef.current;
       cleanupResources(false);
       setError(null);
       setPermissionNotice(null);
+      setIceTransportPolicy(selectedPolicy);
       setStatus('joining');
 
       try {
@@ -533,6 +549,30 @@ export function useRoom(): RoomState {
 
         if (sessionId !== sessionIdRef.current) return;
         setLocalUser(tokenBody.user);
+
+        // 1b. Fetch server-issued TURN credentials via authenticated GET /turn-credentials
+        // when relay policy is requested. Never fall back silently if relay was requested.
+        let iceServers: RTCIceServer[] | undefined;
+        if (selectedPolicy === 'relay') {
+          const turnRes = await fetch(`${API_URL}/turn-credentials`, {
+            headers: { Authorization: `Bearer ${tokenBody.token}` },
+          });
+          if (!turnRes.ok) {
+            throw new Error(
+              `TURN credentials unavailable (HTTP ${turnRes.status}). Relay-only mode requires a reachable TURN server.`,
+            );
+          }
+          const turnData = (await turnRes.json()) as TurnCredentials;
+          iceServers = [
+            {
+              urls: turnData.urls,
+              username: turnData.username,
+              credential: turnData.credential,
+            },
+          ];
+        }
+
+        if (sessionId !== sessionIdRef.current) return;
 
         // 2. Connect Socket.IO with JWT
         const socket = createSignalingSocket(tokenBody.token, roomId);
@@ -586,10 +626,11 @@ export function useRoom(): RoomState {
         if (sessionId !== sessionIdRef.current) return;
         deviceRef.current = device;
 
-        // 5. Create send & recv transports
+        // 5. Create send & recv transports with selected ICE transport policy
+        const iceConfig = { iceServers, iceTransportPolicy: selectedPolicy };
         const [sendTransport, recvTransport] = await Promise.all([
-          createSendTransport(device, socket),
-          createRecvTransport(device, socket),
+          createSendTransport(device, socket, iceConfig),
+          createRecvTransport(device, socket, iceConfig),
         ]);
         if (sessionId !== sessionIdRef.current) {
           sendTransport.close();
@@ -728,6 +769,7 @@ export function useRoom(): RoomState {
     isCameraOff,
     isReceiveOnly,
     isLowBandwidthSimulated,
+    iceTransportPolicy,
     permissionNotice,
     error,
     remoteTiles,

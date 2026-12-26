@@ -94,9 +94,10 @@ export async function fetchTurnCredentials(
   config: SignalingConfig,
   userId: string,
   logger: FastifyBaseLogger,
+  correlationId?: string,
 ): Promise<{ ok: true; credentials: TurnCredentials } | { ok: false; code: 'turn-unavailable' }> {
   if (!config.turnRestUrl || !config.turnApiKey || config.turnRestUrl.includes('?')) {
-    logger.warn({ userId, reason: 'not-configured' }, 'turn-credentials unavailable');
+    logger.warn({ correlationId, userId, reason: 'not-configured' }, 'turn-credentials unavailable');
     return { ok: false, code: 'turn-unavailable' };
   }
 
@@ -113,7 +114,7 @@ export async function fetchTurnCredentials(
 
     if (!response.ok) {
       logger.warn(
-        { userId, status: response.status },
+        { correlationId, userId, status: response.status },
         'turn-credentials upstream returned non-200',
       );
       return { ok: false, code: 'turn-unavailable' };
@@ -122,12 +123,15 @@ export async function fetchTurnCredentials(
     const body: unknown = await response.json();
     const normalized = normalizeMeteredIceServers(body, config);
     if (!normalized) {
-      logger.warn({ userId, reason: 'invalid-shape' }, 'turn-credentials normalization failed');
+      logger.warn(
+        { correlationId, userId, reason: 'invalid-shape' },
+        'turn-credentials normalization failed',
+      );
       return { ok: false, code: 'turn-unavailable' };
     }
 
     logger.info(
-      { userId, ttl: normalized.ttl, urlCount: normalized.urls.length },
+      { correlationId, userId, ttl: normalized.ttl, urlCount: normalized.urls.length },
       `turn-credentials issued for userId=${userId} ttl=${normalized.ttl}`,
     );
     return { ok: true, credentials: normalized };
@@ -135,7 +139,7 @@ export async function fetchTurnCredentials(
     const reason =
       err instanceof Error && err.name === 'AbortError' ? 'timeout' : 'network-error';
     // Never log the raw error object because fetch errors can include the request URL.
-    logger.warn({ userId, reason }, 'turn-credentials upstream fetch failed');
+    logger.warn({ correlationId, userId, reason }, 'turn-credentials upstream fetch failed');
     return { ok: false, code: 'turn-unavailable' };
   } finally {
     clearTimeout(timeout);
@@ -154,7 +158,12 @@ export function registerTurnRoutes(app: FastifyInstance, config: SignalingConfig
       return reply.status(401).send(errorBody);
     }
 
-    const turnResult = await fetchTurnCredentials(config, authResult.payload.userId, request.log);
+    const turnResult = await fetchTurnCredentials(
+      config,
+      authResult.payload.userId,
+      request.log,
+      request.id,
+    );
     if (!turnResult.ok) {
       const errorBody: ApiErrorResponse = {
         error: 'TURN credentials temporarily unavailable',

@@ -30,9 +30,15 @@ export async function createDevice(
   return device;
 }
 
+export interface IceConfig {
+  iceServers?: RTCIceServer[];
+  iceTransportPolicy?: RTCIceTransportPolicy;
+}
+
 export async function createSendTransport(
   device: Device,
   socket: SignalingSocket,
+  iceConfig: IceConfig = {},
 ): Promise<mediasoupTypes.Transport> {
   const res = await emitWithAck<TransportCreateResponse>(socket, 'transport-create', {
     direction: 'send',
@@ -46,6 +52,10 @@ export async function createSendTransport(
     iceParameters: res.transport.iceParameters as unknown as mediasoupTypes.IceParameters,
     iceCandidates: res.transport.iceCandidates as unknown as mediasoupTypes.IceCandidate[],
     dtlsParameters: res.transport.dtlsParameters as unknown as mediasoupTypes.DtlsParameters,
+    ...(iceConfig.iceServers ? { iceServers: iceConfig.iceServers } : {}),
+    ...(iceConfig.iceTransportPolicy
+      ? { iceTransportPolicy: iceConfig.iceTransportPolicy }
+      : {}),
   });
 
   transport.on('connect', ({ dtlsParameters }, callback, errback) => {
@@ -90,6 +100,7 @@ export async function createSendTransport(
 export async function createRecvTransport(
   device: Device,
   socket: SignalingSocket,
+  iceConfig: IceConfig = {},
 ): Promise<mediasoupTypes.Transport> {
   const res = await emitWithAck<TransportCreateResponse>(socket, 'transport-create', {
     direction: 'recv',
@@ -103,6 +114,10 @@ export async function createRecvTransport(
     iceParameters: res.transport.iceParameters as unknown as mediasoupTypes.IceParameters,
     iceCandidates: res.transport.iceCandidates as unknown as mediasoupTypes.IceCandidate[],
     dtlsParameters: res.transport.dtlsParameters as unknown as mediasoupTypes.DtlsParameters,
+    ...(iceConfig.iceServers ? { iceServers: iceConfig.iceServers } : {}),
+    ...(iceConfig.iceTransportPolicy
+      ? { iceTransportPolicy: iceConfig.iceTransportPolicy }
+      : {}),
   });
 
   transport.on('connect', ({ dtlsParameters }, callback, errback) => {

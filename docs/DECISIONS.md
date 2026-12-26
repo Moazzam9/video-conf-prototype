@@ -118,3 +118,19 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** Immediate downward switching protects video smoothness during congestion spikes, while requiring 2 consecutive high-BWE samples prevents layer thrashing on jittery links. Skipping paused consumers and consumers with no reported BWE prevents spurious downgrades during static scenes or startup.
 - **What would change it:** Observing slow ramp-up or false downgrades on real WAN/cellular links, or needing active-speaker–weighted target caps.
 - **Fallback:** Switch to event-driven `transport.on('trace', ...)` `bwe` events instead of polling `getStats()`.
+
+## D-015: ICE Transport Policy Enforcement in `mediasoup-client@3.18.7`
+
+- **Date:** 2026-12-26
+- **Decision:** Pass `iceServers` and `iceTransportPolicy` (`'all'` default or `'relay'`) directly into `device.createSendTransport()` / `device.createRecvTransport()` via `TransportOptions`. In `'relay'` mode, fetch TURN credentials via authenticated `GET /turn-credentials` first and fail loudly (no silent fallback to `'all'`) if TURN is unavailable.
+- **Rationale:** Verified against `node_modules/mediasoup-client/lib/Transport.d.ts` that `3.18.7` natively supports both `iceServers` and `iceTransportPolicy`. Failing loudly preserves the user's privacy expectation when selecting `'relay'`.
+- **What would change it:** Strict privacy compliance requiring `'relay'` as the default for all sessions, or deploying the SFU behind a reachable public IP/domain where Metered TURN relay loopback succeeds end-to-end.
+- **Fallback:** On local dev with `MEDIASOUP_ANNOUNCED_IP=127.0.0.1`, public TURN cannot reach loopback; test full media relay against a publicly deployed SFU or a local `coturn` instance.
+
+## D-016: Short-TTL Override Env Var (`TURN_TTL_SECONDS_OVERRIDE`)
+
+- **Date:** 2026-12-26
+- **Decision:** Support an optional `TURN_TTL_SECONDS_OVERRIDE` env var (empty in `.env.example`) that overrides `TURN_TTL_SECONDS` when set, leaving normal `600s` behavior unchanged.
+- **Rationale:** Enables deterministic TTL expiry verification in automated and manual tests without modifying code or `.env` defaults.
+- **What would change it:** Moving to per-user HMAC TURN credentials where TTL is embedded directly in the username timestamp (`<expiry>:<userId>`).
+- **Fallback:** Pass explicit `turnTtlSeconds` config overrides only in unit/smoke tests.

@@ -2,12 +2,17 @@ import { useState, type FormEvent } from 'react';
 
 interface JoinFormProps {
   isJoining: boolean;
-  onJoin: (input: { displayName: string; roomId: string }) => void;
+  onJoin: (input: {
+    displayName: string;
+    roomId: string;
+    iceTransportPolicy: RTCIceTransportPolicy;
+  }) => void;
 }
 
 export function JoinForm({ isJoining, onJoin }: JoinFormProps) {
   const [displayName, setDisplayName] = useState('');
   const [roomId, setRoomId] = useState('demo-room');
+  const [iceTransportPolicy, setIceTransportPolicy] = useState<RTCIceTransportPolicy>('all');
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -25,7 +30,7 @@ export function JoinForm({ isJoining, onJoin }: JoinFormProps) {
     }
 
     setValidationError(null);
-    onJoin({ displayName: cleanName, roomId: cleanRoom });
+    onJoin({ displayName: cleanName, roomId: cleanRoom, iceTransportPolicy });
   };
 
   return (
@@ -57,6 +62,24 @@ export function JoinForm({ isJoining, onJoin }: JoinFormProps) {
             maxLength={64}
             disabled={isJoining}
           />
+        </label>
+
+        <label>
+          <span>ICE transport policy</span>
+          <select
+            value={iceTransportPolicy}
+            onChange={(e) =>
+              setIceTransportPolicy(e.target.value === 'relay' ? 'relay' : 'all')
+            }
+            disabled={isJoining}
+          >
+            <option value="all">all (default)</option>
+            <option value="relay">relay (TURN only)</option>
+          </select>
+          <span className="field-help">
+            <code>all</code> exposes host and srflx candidates (lowest latency).{' '}
+            <code>relay</code> hides local IPs but forces TURN (cost + latency).
+          </span>
         </label>
 
         {validationError && <p className="inline-error">{validationError}</p>}

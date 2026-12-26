@@ -325,6 +325,24 @@ async function run() {
       `error=${invalidTok.error}`,
     );
 
+    const badSigToken = jwt.sign(
+      {
+        userId: 'bad-sig-user',
+        displayName: 'BadSig',
+        roomId: 'room-smoke',
+        role: 'participant',
+        exp: Math.floor(Date.now() / 1000) + 60,
+      },
+      'wrong-secret-key-for-smoke-test-only',
+      { algorithm: 'HS256' },
+    );
+    const badSigTok = await connectSocket(PRIMARY_URL, { token: badSigToken });
+    record(
+      'Socket rejects bad-signature token (invalid-token)',
+      !badSigTok.connected && badSigTok.error === 'invalid-token',
+      `error=${badSigTok.error}`,
+    );
+
     const expiredToken = jwt.sign(
       {
         userId: 'expired-user',

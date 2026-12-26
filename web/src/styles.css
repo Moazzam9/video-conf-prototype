@@ -125,7 +125,8 @@ body,
   font-size: 0.9rem;
 }
 
-.join-form input {
+.join-form input,
+.join-form select {
   padding: 0.65rem 0.75rem;
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -134,9 +135,16 @@ body,
   font-size: 0.95rem;
 }
 
-.join-form input:focus {
+.join-form input:focus,
+.join-form select:focus {
   outline: 2px solid var(--primary);
   outline-offset: 1px;
+}
+
+.field-help {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
 }
 
 .inline-error {

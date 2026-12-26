@@ -61,10 +61,17 @@ export function loadConfig(overrides: Partial<SignalingConfig> = {}): SignalingC
     turnApiKey: (overrides.turnApiKey ?? process.env.TURN_API_KEY ?? '').trim(),
     turnTtlSeconds:
       overrides.turnTtlSeconds ??
-      parsePositiveInt(
-        process.env.TURN_TTL_SECONDS,
-        DEFAULT_TURN_TTL_SECONDS,
-        'TURN_TTL_SECONDS',
-      ),
+      (process.env.TURN_TTL_SECONDS_OVERRIDE &&
+      process.env.TURN_TTL_SECONDS_OVERRIDE.trim() !== ''
+        ? parsePositiveInt(
+            process.env.TURN_TTL_SECONDS_OVERRIDE,
+            DEFAULT_TURN_TTL_SECONDS,
+            'TURN_TTL_SECONDS_OVERRIDE',
+          )
+        : parsePositiveInt(
+            process.env.TURN_TTL_SECONDS,
+            DEFAULT_TURN_TTL_SECONDS,
+            'TURN_TTL_SECONDS',
+          )),
   };
 }
