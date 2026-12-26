@@ -64,6 +64,7 @@ export interface JoinRequest {
 export type JoinResponse = AckResult<{
   peers: User[];
   rtpCapabilities?: Record<string, unknown>;
+  existingProducers?: NewProducerEvent[];
 }>;
 
 export interface LeaveRequest {

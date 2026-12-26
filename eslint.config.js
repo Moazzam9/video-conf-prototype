@@ -45,7 +45,7 @@ export default tseslint.config(
     },
     settings: {
       react: {
-        version: '19',
+        version: 'detect',
       },
     },
     rules: {

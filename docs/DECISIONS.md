@@ -79,21 +79,21 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **What would change it:** Moving to production requiring true short-lived per-user HMAC credentials, rotating away from Metered, or adopting self-hosted `coturn`.
 - **Fallback:** Metered's REST response provides app-level ICE credentials; for true short-lived per-user credentials in production, use the HMAC TURN REST API pattern (`coturn` `use-auth-secret` style: `username = <expiry>:<userId>`, `credential = base64(HMAC-SHA1(shared secret, username))`) or Metered's HMAC/time-limited option, with the shared secret held server-side. Also rotate the Metered secret/API key periodically and never ship it to a browser.
 
-## D-010: React ESLint Version Setting (Deferred)
+## D-010: React ESLint Version Setting (Resolved)
 
 - **Date:** 2026-12-26
-- **Decision:** React ESLint version: `settings.react.version` is static at `'19'` because React is not yet installed. Update to match the installed version or switch to `'detect'` when React is installed in Stage 4. Deferred.
-- **Rationale:** Avoids ESLint warnings while `@video-conf/web` has no `react` dependency installed yet.
-- **What would change it:** Installing `react` in `@video-conf/web` during Stage 4.
-- **Fallback:** Switch `settings.react.version` to `'detect'` or pin it to the exact installed React major version.
+- **Decision:** Resolved in Stage 4 — React 19 is now installed in `@video-conf/web`, so `settings.react.version` in `eslint.config.js` was switched from static `'19'` to `'detect'`.
+- **Rationale:** Lets `eslint-plugin-react` automatically track the installed React version without warnings or drift.
+- **What would change it:** None expected unless a future ESLint plugin changes version detection behavior.
+- **Fallback:** Pin `settings.react.version` to the exact installed major version string (e.g., `'19'`).
 
-## D-011: mediasoup Version Pin — `mediasoup@3.19.3` on Node `v20.19.5`
+## D-011: mediasoup Version Pin — `mediasoup@3.19.3` & `mediasoup-client@3.18.7` on Node `v20.19.5`
 
 - **Date:** 2026-12-26
-- **Decision:** Pin `mediasoup@3.19.3` (exact version) in `@video-conf/sfu` while developing on Node `v20.19.5`.
-- **Rationale:** Latest `mediasoup` `3.40.0` requires Node `>=22.12`. `3.19.3` is the latest official release supporting Node `>=20` and provides the full required SFU surface (simulcast encodings, `WebRtcTransport`, producers/consumers, `getStats`, `setPreferredLayers`). On Windows x64, `mediasoup@3.19.3` installs cleanly using its prebuilt `mediasoup-worker.exe` binary (5.1 MB) without needing Visual Studio C++ Build Tools (`Python 3.12.10` present; no compiler on `PATH`).
+- **Decision:** Pin `mediasoup@3.19.3` (exact) in `@video-conf/sfu` and `mediasoup-client@3.18.7` (exact) in `@video-conf/web` while developing on Node `v20.19.5`.
+- **Rationale:** Latest `mediasoup` `3.40.0` and `mediasoup-client` `3.29.2` require Node `>=22.12`. `3.19.3` / `3.18.7` are the latest official releases supporting Node `>=20` and provide the full required SFU surface (simulcast encodings, `WebRtcTransport`, producers/consumers, `getStats`, `setPreferredLayers`). On Windows x64, `mediasoup@3.19.3` installs cleanly using its prebuilt `mediasoup-worker.exe` binary (5.1 MB) without needing Visual Studio C++ Build Tools (`Python 3.12.10` present; no compiler on `PATH`).
 - **What would change it:** Upgrading the runtime/CI environment to Node 22 LTS (recommended for production).
-- **Fallback:** **Production note:** Node 20 is approaching/past EOL; for production, upgrade to **Node 22 LTS** and **`mediasoup` 3.40+**.
+- **Fallback:** **Production note:** Node 20 is approaching/past EOL; for production, upgrade to **Node 22 LTS** and **`mediasoup` 3.40+ / `mediasoup-client` 3.29+**.
 
 ## D-012: SFU Deployment Model — In-Process with Signaling
 

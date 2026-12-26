@@ -187,12 +187,21 @@ export function attachSocketServer(
         }
       }
 
+      const existingProducers = sfu.listProducers
+        ? sfu.listProducers(roomId, socket.id).map((p) => ({
+            producerId: p.producerId,
+            userId: p.userId,
+            kind: p.kind,
+          }))
+        : [];
+
       socket.to(roomId).emit(SOCKET_EVENTS.PEER_JOINED, { user });
       log.info({ roomId, roomSize: rooms.getRoomSize(roomId) }, 'peer joined room');
       return safeAck(ack, {
         ok: true as const,
         peers: joined.existingPeers,
         ...(rtpCapabilities ? { rtpCapabilities } : {}),
+        existingProducers,
       });
     });
 

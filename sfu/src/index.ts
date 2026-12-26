@@ -95,6 +95,7 @@ export interface SfuBridge {
   ): Promise<SetPreferredLayersResponse>;
   closePeer(ctx: SfuPeerContext): Promise<string[]>;
   getRouterRtpCapabilities?(roomId: string): Promise<types.RtpCapabilities>;
+  listProducers?(roomId: string, excludeSocketId?: string): ProducerSummary[];
   init?(): Promise<void>;
   close?(): Promise<void>;
   getWorkerPid?(): number;
