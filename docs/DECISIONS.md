@@ -70,3 +70,19 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Rationale:** Prevents protocol drift between signaling server, SFU wrapper, and browser client while avoiding heavy monorepo tooling (Turborepo/Nx) unnecessary at four packages.
 - **What would change it:** Workspace count growing past ~10 packages or slow CI rebuilds requiring task caching.
 - **Fallback:** Add Turborepo/Nx task orchestration without changing package boundaries.
+
+## D-009: TURN Credential Issuance — Metered REST API Proxied Server-Side
+
+- **Date:** 2026-12-26
+- **Decision:** Metered REST API proxied server-side. Metered domain: `meetsignal.metered.live`. `TURN_API_KEY` is stored only in server-side `.env` and never enters the client bundle. On each authenticated `GET /turn-credentials` request, the server calls Metered's REST endpoint (`${TURN_REST_URL}?apiKey=${TURN_API_KEY}` — do not include `?apiKey=` inside `TURN_REST_URL`), receives the ICE server array, and returns `{ urls, username, credential, ttl }` to the authenticated client. The client bundle contains zero credentials — no API key, no static username/password.
+- **Rationale:** Proxying Metered's REST API through the backend prevents exposing `TURN_API_KEY` in React/Vite client bundles while keeping TURN credential fetching authenticated behind the server's JWT check.
+- **What would change it:** Moving to production requiring true short-lived per-user HMAC credentials, rotating away from Metered, or adopting self-hosted `coturn`.
+- **Fallback:** Metered's REST response provides app-level ICE credentials; for true short-lived per-user credentials in production, use the HMAC TURN REST API pattern (`coturn` `use-auth-secret` style: `username = <expiry>:<userId>`, `credential = base64(HMAC-SHA1(shared secret, username))`) or Metered's HMAC/time-limited option, with the shared secret held server-side. Also rotate the Metered secret/API key periodically and never ship it to a browser.
+
+## D-010: React ESLint Version Setting (Deferred)
+
+- **Date:** 2026-12-26
+- **Decision:** React ESLint version: `settings.react.version` is static at `'19'` because React is not yet installed. Update to match the installed version or switch to `'detect'` when React is installed in Stage 4. Deferred.
+- **Rationale:** Avoids ESLint warnings while `@video-conf/web` has no `react` dependency installed yet.
+- **What would change it:** Installing `react` in `@video-conf/web` during Stage 4.
+- **Fallback:** Switch `settings.react.version` to `'detect'` or pin it to the exact installed React major version.
