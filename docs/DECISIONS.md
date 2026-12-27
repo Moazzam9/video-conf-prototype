@@ -60,7 +60,7 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **Date:** 2026-12-26
 - **Decision:** Deliberately exclude **E2EE**, **100-room horizontal scale/clustering**, **recording**, and **full authentication UI/account persistence** from the prototype.
 - **Rationale:** Each item adds substantial orthogonal complexity without changing the core architectural proof (SFU + simulcast + selective forwarding + clean signaling/media separation + secure TURN/JWT flow). Keeping scope tight maximizes reliability and verification depth within prototype time constraints.
-- **What would change it:** Explicit requirement from stakeholders for HIPAA/zero-knowledge E2EE, multi-region load testing, compliance recording, or production user onboarding.
+- **What would change it:** Explicit product requirement for HIPAA/zero-knowledge E2EE, multi-region load testing, compliance recording, or production user onboarding.
 - **Fallback:** Document clean extension points: WebRTC Encoded Transform/SFrame for E2EE, mediasoup `pipeToRouter` + Redis signaling for multi-room clustering, plain-RTP/FFmpeg egress worker for recording, and OIDC/OAuth2 issuing the same JWT claims for auth.
 
 ## D-008: TypeScript Strict Monorepo & Shared Contract Package

@@ -122,7 +122,6 @@ Overall target one-way latency is `< 150–200 ms`. Both metrics are **proxies**
 ```text
 ├── docs/
 │   ├── ARCHITECTURE_MEMO.md       # Topology decision memo & N=10/N=50 bandwidth math
-│   ├── CLARIFYING_QUESTIONS.md    # Initial scope and assumption questions
 │   ├── DECISIONS.md               # Architecture, security, and bug-fix log (D-001–D-023)
 │   ├── DEMO.md                    # Step-by-step local demo guide & troubleshooting
 │   ├── DEPLOYMENT.md              # Generic Linux VPS deployment guide
@@ -244,7 +243,6 @@ See [docs/SECURITY.md](./docs/SECURITY.md) for the full threat model and recomme
 | [docs/DECISIONS.md](./docs/DECISIONS.md) | Architectural, library, security, and bug-fix decision log (`D-001`–`D-023`) |
 | [docs/DEMO.md](./docs/DEMO.md) | Reproducible local 3-tab demo steps and troubleshooting |
 | [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | Generic Linux VPS deployment guide and PaaS UDP limitations |
-| [docs/CLARIFYING_QUESTIONS.md](./docs/CLARIFYING_QUESTIONS.md) | Initial scope and evaluation questions |
 
 ## Author
 
