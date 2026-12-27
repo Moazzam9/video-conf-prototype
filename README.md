@@ -86,10 +86,6 @@ A browser-based video conferencing prototype built around a **mediasoup Selectiv
    ```
    *(See [docs/DEMO.md](./docs/DEMO.md) for macOS/Linux commands, full demo steps, and troubleshooting.)*
 
-## Public demo
-
-> **(Pending user deployment)** — Public Render URL and post-deploy verification results will be added after the manual Render deploy steps in [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) are completed (before Stage 12).
-
 ## Security
 
 - **JWT authentication:** HS256 JWTs issued via `POST /auth/token`, verified on the Socket.IO handshake and re-verified on `join` with distinct error codes (`unauthorized`, `invalid-token`, `token-expired`, `wrong-room`).
@@ -100,6 +96,7 @@ See [docs/SECURITY.md](./docs/SECURITY.md) for the full security baseline, produ
 
 ## Known limitations
 
+- **Deployment:** this prototype is designed for a standard Linux VPS with a public IPv4 and open UDP ports 40000–40100. Most free-tier PaaS platforms do not expose the UDP ports required for WebRTC media, so a generic VPS is the supported deployment target. The working prototype is demonstrated locally and in the walkthrough video.
 - **Option A room-cap testing:** 10 simultaneous media streams were not stress-tested on a single machine; the room cap was verified with 10 non-media sockets, and multi-peer media was verified with 4–5 tabs. A real 10-media-stream test would need distributed clients or a load-testing setup.
 - **Manual rejoin after signaling restart (`D-017`):** When signaling restarts, the client shows a reconnect banner and prompts the user to click **Leave** and rejoin because room state and transports are in memory.
 - **No OS-level packet shaping run automatically:** Real-impairment commands (`tc netem`, `clumsy`, Network Link Conditioner) are documented in [docs/TESTING.md](./docs/TESTING.md); verification used the manual toggle, hysteresis unit tests, and automatic BWE adaptation observed during the 5-minute soak.
@@ -118,4 +115,4 @@ See [docs/FAILURE_SCALE_REVIEW.md](./docs/FAILURE_SCALE_REVIEW.md) for the full 
 - [docs/WALKTHROUGH.md](./docs/WALKTHROUGH.md) — 15-minute recorded walkthrough script and latency metric definitions
 - [docs/FAILURE_SCALE_REVIEW.md](./docs/FAILURE_SCALE_REVIEW.md) — Half-page review of downlink drop, 100-room scaling, and security gaps
 - [docs/DEMO.md](./docs/DEMO.md) — Step-by-step live demo script and troubleshooting guide
-- [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) — Render Option A deployment runbook, env vars, UDP/IP caveats, and rollback
+- [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) — Generic Linux VPS deployment guide, env vars, UDP/IP requirements, and PaaS limitations

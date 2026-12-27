@@ -99,7 +99,7 @@ Record architectural, library, and trade-off decisions here. Every entry include
 
 - **Date:** 2026-12-26
 - **Decision:** Run the single `mediasoup` worker **in-process** inside the signaling server (`@video-conf/signaling` calls `@video-conf/sfu`'s `createMediasoupSfu()` through the existing `SfuBridge` interface).
-- **Rationale:** Simpler local development, single service deployment (e.g., one Render/VM instance), fewer moving parts, and zero IPC/HTTP serialization overhead between signaling and media control calls. Keeping the `SfuBridge` interface intact preserves clean separation and reversibility.
+- **Rationale:** Simpler local development, single service deployment (e.g., one Linux VM/VPS instance), fewer moving parts, and zero IPC/HTTP serialization overhead between signaling and media control calls. Keeping the `SfuBridge` interface intact preserves clean separation and reversibility.
 - **What would change it:** Needing independent horizontal scaling of SFU media nodes vs. signaling servers, multi-worker CPU pinning per core, or deploying signaling behind serverless/edge hosts that cannot expose UDP media ports.
 - **Fallback:** Split `@video-conf/sfu` into a standalone process/service behind a lightweight HTTP/gRPC/IPC implementation of the same `SfuBridge` interface.
 
@@ -159,18 +159,34 @@ Record architectural, library, and trade-off decisions here. Every entry include
 - **What would change it:** Wanting a single-command dev experience for contributors.
 - **Fallback:** Add `concurrently` (or a small Node launcher script) to root `dev`.
 
-## D-020: Production Serving Architecture — Option A Single Service (`@fastify/static`)
+## D-020: Production Serving Architecture — Single-Service `@fastify/static`
 
 - **Date:** 2026-12-26
-- **Decision:** Deploy as **one Render web service** (`render.yaml`) where `@video-conf/signaling` serves the built React client (`web/dist`) via `@fastify/static@8.3.0` at `/`, with a SPA fallback to `index.html` for non-API/non-socket `GET` routes. In production builds, empty/unset `VITE_API_URL` resolves to same-origin relative URLs (`''` for `fetch`, `io(options)` for Socket.IO).
-- **Rationale:** One URL, same origin (eliminates cross-origin CORS issues in production), single Render free-tier service to manage and monitor, and simpler rollback. Additionally, `web/vite.config.ts` loads the root `.env` only during `vite dev` (`command === 'serve'`) so local dev `VITE_API_URL=http://localhost:3001` is never accidentally baked into production `web/dist` builds.
+- **Decision:** Serve the built React client (`web/dist`) directly from `@video-conf/signaling` via `@fastify/static@8.3.0` at `/`, with a SPA fallback to `index.html` for non-API/non-socket `GET` routes. In production builds, empty/unset `VITE_API_URL` resolves to same-origin relative URLs (`''` for `fetch`, `io(options)` for Socket.IO).
+- **Rationale:** One URL, same origin (eliminates cross-origin CORS issues in production), a single service to manage and monitor, and simpler rollback. Additionally, `web/vite.config.ts` loads the root `.env` only during `vite dev` (`command === 'serve'`) so local dev `VITE_API_URL=http://localhost:3001` is never accidentally baked into production `web/dist` builds.
 - **What would change it:** Wanting CDN edge caching for static assets independently of signaling restarts, or splitting signaling and SFU onto separate hosts.
-- **Fallback:** Option B — deploy `web/dist` as a Render Static Site and set `CORS_ORIGIN` / `WEB_ORIGIN` on the backend plus `VITE_API_URL` on the static site.
+- **Fallback:** Serve `web/dist` from a separate static host/CDN and configure `CORS_ORIGIN` / `WEB_ORIGIN` on the backend plus `VITE_API_URL` on the client build.
 
-## D-021: Pin Node `20.19.5` and Cap Render Build Memory
+## D-021: Pin Node `20.19.5` for `mediasoup@3.19.3` Compatibility
 
 - **Date:** 2026-12-26
-- **Decision:** Pin Node.js to exact `20.19.5` via `.node-version`, root `package.json` `engines.node`, and `render.yaml` `NODE_VERSION`, and switch Render's `buildCommand` to sequential per-workspace builds with `NODE_OPTIONS="--max-old-space-size=2048"` (plus `--no-audit --no-fund`).
-- **Rationale:** Render's first build selected Node.js `26.15.1` because `engines.node` was open-ended (`>=20.0.0`), causing `mediasoup@3.19.3` (no prebuilt worker binary for Node 26) to fall back to C++ compilation and OOM (>8 GB). Pinning `20.19.5` matches the verified local runtime and keeps the prebuilt worker download path; sequential builds with a 2 GB heap cap keep build memory bounded.
+- **Decision:** Pin Node.js to exact `20.19.5` via `.node-version` and root `package.json` `engines.node`.
+- **Rationale:** `mediasoup@3.19.3` requires Node 20; pinned for compatibility and to avoid native worker build issues on Node 22+.
 - **What would change it:** Upgrading runtime/CI and `mediasoup` together to Node 22 LTS + `mediasoup` 3.40+ (per `D-011`).
-- **Fallback:** Build a custom Docker image with a prebuilt `mediasoup-worker` stage on Node 20/22 LTS.
+- **Fallback:** Build a custom container image with a prebuilt `mediasoup-worker` stage on Node 20/22 LTS.
+
+## D-022: Sequential Heap-Capped Builds for Memory-Limited Environments
+
+- **Date:** 2026-12-26
+- **Decision:** For constrained build environments, install with `npm ci --include=dev --no-audit --no-fund` and build workspaces sequentially with `NODE_OPTIONS="--max-old-space-size=2048"` (`shared` → `sfu` → `signaling` → `web`).
+- **Rationale:** Keeps peak memory bounded during TypeScript and Vite builds while ensuring dev dependencies (`tsc`, `vite`) are present even when `NODE_ENV=production`.
+- **What would change it:** Running builds exclusively on high-memory CI runners where parallel builds are preferred.
+- **Fallback:** Standard `npm run build` on machines with ample RAM.
+
+## D-023: Deployment Target — Generic Linux VPS / VM
+
+- **Date:** 2026-12-27
+- **Decision:** This prototype targets a standard Linux VPS / VM (public IPv4, root access, open UDP/TCP 40000–40100). Most free-tier PaaS platforms do not expose the UDP port range mediasoup needs for WebRTC media, and some impose build memory limits that prevent installing native media dependencies. Free-tier PaaS deployment is therefore documented as a known limitation rather than a supported target.
+- **Rationale:** `mediasoup` requires direct UDP (and optionally TCP) port exposure (`40000–40100`) and a reachable `MEDIASOUP_ANNOUNCED_IP` for reliable low-latency WebRTC media.
+- **What would change it:** Adopting a managed SFU service or migrating to a container platform with full UDP port-range exposure.
+- **Fallback:** TCP-only transports (`MEDIASOUP_ENABLE_UDP=false`) with TURN relay fallback (`ICE: relay`) for restrictive environments, accepting higher latency and relay cost.
